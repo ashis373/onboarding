@@ -1222,76 +1222,13 @@ foreach ($coursesResponse as $courseIdx => $course) {
                         $progPercent = 0;
                     }
 
-                    // Reconcile stale local DB rows whenever live Moodle verification confirms NOT completed
-                    if ($targetModId > 0 && $user_id > 0 && $moodleTracksVerified && !$isDone && $localProg && (!empty($localProg['is_completed']) || strtolower($localProg['status'] ?? '') === 'completed' || (int)($localProg['progress_percent'] ?? 0) >= 100)) {
-                        $recLoc = $curSlide > 0 ? "Page {$curSlide}/{$totalSlideCount}" : null;
-                        $recStmt = $conn->prepare("
-                            UPDATE onboard_module_progress
-                            SET is_completed = 0,
-                                status = ?,
-                                progress_percent = ?,
-                                highest_progress_percent = ?,
-                                slides_viewed = ?,
-                                total_slides = ?,
-                                lesson_location = ?,
-                                attempts = ?,
-                                last_synced_at = NOW()
-                            WHERE user_id = ? AND module_id = ?
-                        ");
-                        if ($recStmt) {
-                            $recAtt = $moodleZeroAttempts ? 0 : max(1, $attemptNum);
-                            $recStmt->bind_param('siiiisiii', $status, $progPercent, $progPercent, $curSlide, $totalSlideCount, $recLoc, $recAtt, $user_id, $targetModId);
-                            $recStmt->execute();
-                            $recStmt->close();
-                        }
-                    }
-
-                    // Sync active/completed progress back into onboard_module_progress
-                    if ($targetModId > 0 && $user_id > 0 && ($progPercent > 0 || $isDone)) {
-                        $completedVal = $isDone ? 1 : 0;
+                    // Sync active/completed progress directly into Single Source of Truth: onboard_employee_courses
+                    if ($user_id > 0 && $cId > 0 && ($progPercent > 0 || $isDone)) {
                         $locStr = "Page {$curSlide}/{$totalSlideCount}";
-                        $syncUp = $conn->prepare("
-                            INSERT INTO onboard_module_progress 
-                                (user_id, module_id, status, progress_percent, slides_viewed, total_slides, lesson_location, is_completed, last_synced_at)
-                            VALUES 
-                                (?, ?, ?, ?, ?, ?, ?, ?, NOW())
-                            ON DUPLICATE KEY UPDATE 
-                                lesson_location = CASE
-                                    WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                                        THEN CONCAT('Page ', VALUES(total_slides), '/', VALUES(total_slides))
-                                    WHEN VALUES(status) = 'not_started' 
-                                      OR VALUES(lesson_location) IS NULL 
-                                      OR TRIM(VALUES(lesson_location)) = '' 
-                                      OR VALUES(lesson_location) IN ('Page 0/10', 'Page 0/17', 'Page 0/18', 'Page 0/19', 'Page 0/21', 'Page 0/22')
-                                        THEN IFNULL(onboard_module_progress.lesson_location, VALUES(lesson_location))
-                                    ELSE VALUES(lesson_location)
-                                END,
-                                slides_viewed = CASE
-                                    WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                                        THEN VALUES(total_slides)
-                                    ELSE VALUES(slides_viewed)
-                                END,
-                                total_slides = VALUES(total_slides),
-                                progress_percent = CASE
-                                    WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 100
-                                    ELSE VALUES(progress_percent)
-                                END,
-                                status = CASE
-                                    WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 'completed'
-                                    WHEN VALUES(status) = 'failed' THEN 'failed'
-                                    WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN 'in_progress'
-                                    ELSE VALUES(status)
-                                END,
-                                is_completed = CASE
-                                    WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 1
-                                    ELSE 0
-                                END,
-                                last_synced_at = NOW()
-                        ");
-                        if ($syncUp) {
-                            $syncUp->bind_param('iisiissi', $user_id, $targetModId, $status, $progPercent, $curSlide, $totalSlideCount, $locStr, $completedVal);
-                            $syncUp->execute();
-                            $syncUp->close();
+                        if ($isDone) {
+                            markEmployeeCourseCompleted((int)$user_id, (int)$cId, $conn);
+                        } else {
+                            updateEmployeeCourseProgress((int)$user_id, (int)$cId, (int)$progPercent, $locStr, null, null, $conn);
                         }
                     }
                 }
@@ -1837,113 +1774,6 @@ foreach ($coursesResponse as $courseIdx => $course) {
                 if ($cModScoId > 0) {
                     $conn->query("UPDATE onboard_modules SET moodle_scoid = {$cModScoId} WHERE id = {$mId} AND (moodle_scoid IS NULL OR moodle_scoid = 0)");
                 }
-            }
-
-            if ($mId > 0 && $user_id > 0) {
-                if ($encModVerified && $cDone === 0 && in_array($cStatus, ['not_started', 'available'], true) && $cPct === 0) {
-                    // Authoritative Moodle 0-attempt / not_started: clear any stale false completion in DB without inserting blank rows
-                    $okSync = $conn->query("
-                        UPDATE onboard_module_progress
-                        SET status = 'not_started',
-                            is_completed = 0,
-                            progress_percent = 0,
-                            highest_progress_percent = 0,
-                            slides_viewed = 0,
-                            total_slides = {$cTotSlides},
-                            lesson_location = NULL,
-                            attempts = 0,
-                            last_synced_at = NOW()
-                        WHERE user_id = {$user_id} AND module_id = {$mId}
-                          AND (is_completed = 1 OR status = 'completed' OR progress_percent > 0)
-                    ");
-                } elseif ($encModVerified) {
-                    // Live Moodle verified: Moodle's active/completed state is authoritative
-                    $escStatus = $conn->real_escape_string($cStatus === 'available' ? 'not_started' : $cStatus);
-                    $locSqlVal = $cLoc !== '' ? "'" . $conn->real_escape_string($cLoc) . "'" : "NULL";
-                    $syncSql = "
-                        INSERT INTO onboard_module_progress 
-                            (user_id, module_id, status, progress_percent, highest_progress_percent, slides_viewed, total_slides, lesson_location, is_completed, last_synced_at)
-                        VALUES 
-                            ({$user_id}, {$mId}, '{$escStatus}', {$cPct}, {$cPct}, {$cCurSlide}, {$cTotSlides}, {$locSqlVal}, {$cDone}, NOW())
-                        ON DUPLICATE KEY UPDATE 
-                            slides_viewed = VALUES(slides_viewed),
-                            total_slides = VALUES(total_slides),
-                            lesson_location = CASE
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                                    THEN CONCAT('Page ', VALUES(total_slides), '/', VALUES(total_slides))
-                                ELSE VALUES(lesson_location)
-                            END,
-                            progress_percent = VALUES(progress_percent),
-                            highest_progress_percent = CASE
-                                WHEN VALUES(is_completed) = 1 THEN 100
-                                ELSE VALUES(progress_percent)
-                            END,
-                            status = VALUES(status),
-                            is_completed = VALUES(is_completed),
-                            last_synced_at = NOW()
-                    ";
-                    $okSync = $conn->query($syncSql);
-                } else {
-                    // Moodle unreachable fallback: preserve existing monotonic local progress
-                    $escStatus = $conn->real_escape_string($cStatus === 'available' ? 'not_started' : $cStatus);
-                    $escLoc = $conn->real_escape_string($cLoc !== '' ? $cLoc : "Page 0/{$cTotSlides}");
-                    $syncSql = "
-                        INSERT INTO onboard_module_progress 
-                            (user_id, module_id, status, progress_percent, slides_viewed, total_slides, lesson_location, is_completed, last_synced_at)
-                        VALUES 
-                            ({$user_id}, {$mId}, '{$escStatus}', {$cPct}, {$cCurSlide}, {$cTotSlides}, '{$escLoc}', {$cDone}, NOW())
-                        ON DUPLICATE KEY UPDATE 
-                            slides_viewed = CASE
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') OR IFNULL(onboard_module_progress.is_completed, 0) = 1
-                                    THEN VALUES(total_slides)
-                                WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 
-                                    THEN IFNULL(onboard_module_progress.slides_viewed, 0)
-                                ELSE GREATEST(IFNULL(onboard_module_progress.slides_viewed, 0), VALUES(slides_viewed))
-                            END,
-                            total_slides = VALUES(total_slides),
-                            lesson_location = CASE
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') OR IFNULL(onboard_module_progress.is_completed, 0) = 1
-                                    THEN CONCAT('Page ', VALUES(total_slides), '/', VALUES(total_slides))
-                                WHEN VALUES(status) = 'not_started' OR VALUES(lesson_location) IS NULL OR TRIM(VALUES(lesson_location)) = ''
-                                    THEN IFNULL(onboard_module_progress.lesson_location, VALUES(lesson_location))
-                                WHEN VALUES(slides_viewed) >= IFNULL(onboard_module_progress.slides_viewed, 0)
-                                    THEN VALUES(lesson_location)
-                                ELSE IFNULL(onboard_module_progress.lesson_location, VALUES(lesson_location))
-                            END,
-                            progress_percent = CASE
-                                WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 100
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 100
-                                WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN GREATEST(IFNULL(onboard_module_progress.progress_percent, 0), VALUES(progress_percent))
-                                WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 THEN IFNULL(onboard_module_progress.progress_percent, 0)
-                                ELSE GREATEST(IFNULL(onboard_module_progress.progress_percent, 0), VALUES(progress_percent))
-                            END,
-                            status = CASE
-                                WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 'completed'
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 'completed'
-                                WHEN VALUES(status) = 'failed' THEN 'failed'
-                                WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN 'in_progress'
-                                WHEN IFNULL(onboard_module_progress.status, '') IN ('completed', 'passed') THEN 'completed'
-                                WHEN IFNULL(onboard_module_progress.status, '') = 'in_progress' THEN 'in_progress'
-                                ELSE VALUES(status)
-                            END,
-                            is_completed = CASE
-                                WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 1
-                                WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed') THEN 1
-                                WHEN IFNULL(onboard_module_progress.status, '') IN ('completed', 'passed') THEN 1
-                                ELSE 0
-                            END,
-                            last_synced_at = NOW()
-                    ";
-                    $okSync = $conn->query($syncSql);
-                }
-                $syncAudit[] = [
-                    'module_id' => $mId,
-                    'slide' => $cCurSlide,
-                    'total' => $cTotSlides,
-                    'percent' => $cPct,
-                    'success' => (bool)$okSync,
-                    'error' => $okSync ? null : $conn->error
-                ];
             }
         }
     }

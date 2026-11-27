@@ -557,6 +557,7 @@ if ($user_id > 0) {
     if ($chkEcTbl && $chkEcTbl->num_rows > 0) {
         $ecStmt = $conn->prepare("
             SELECT ec.moodle_course_id, ec.status, ec.progress_percent, ec.is_completed, ec.lesson_location, ec.total_time,
+                   ec.completed_at, ec.last_synced_at,
                    m.id AS module_id
             FROM onboard_employee_courses ec
             LEFT JOIN onboard_modules m ON m.moodle_course_id = ec.moodle_course_id
@@ -574,6 +575,9 @@ if ($user_id > 0) {
                     'score' => null,
                     'progress_percent' => (int)$ec['progress_percent'],
                     'total_time' => $ec['total_time'],
+                    'completed_at' => $ec['completed_at'],
+                    'last_synced_at' => $ec['last_synced_at'],
+                    'started_at' => null,
                     'attempts' => 1,
                     'slides_viewed' => null,
                     'total_slides' => null,
@@ -591,12 +595,22 @@ if ($user_id > 0) {
     }
 
     // 2. Fallback / supplement with legacy onboard_module_progress
-    $pRes = $conn->query("SELECT module_id, status, score, progress_percent, total_time, attempts, slides_viewed, total_slides, visited_slides, is_completed, lesson_location FROM onboard_module_progress WHERE user_id = {$user_id}");
+    $pRes = $conn->query("SELECT module_id, status, score, progress_percent, total_time, attempts, slides_viewed, total_slides, visited_slides, is_completed, lesson_location, started_at, completed_at, last_synced_at FROM onboard_module_progress WHERE user_id = {$user_id}");
     if ($pRes) {
         while ($pr = $pRes->fetch_assoc()) {
             $mId = (int)$pr['module_id'];
             if (!isset($userProgressMap[$mId])) {
                 $userProgressMap[$mId] = $pr;
+            } else {
+                if (empty($userProgressMap[$mId]['started_at']) && !empty($pr['started_at'])) {
+                    $userProgressMap[$mId]['started_at'] = $pr['started_at'];
+                }
+                if (empty($userProgressMap[$mId]['completed_at']) && !empty($pr['completed_at'])) {
+                    $userProgressMap[$mId]['completed_at'] = $pr['completed_at'];
+                }
+                if (empty($userProgressMap[$mId]['last_synced_at']) && !empty($pr['last_synced_at'])) {
+                    $userProgressMap[$mId]['last_synced_at'] = $pr['last_synced_at'];
+                }
             }
         }
     }
@@ -889,11 +903,24 @@ foreach ($coursesResponse as $courseIdx => $course) {
                     $curSlide = $totalSlideCount;
                     $moodleAttemptVerified = true;
                     $moodleTracksVerified = true;
+                    $actTime = !empty($localProg['completed_at']) 
+                        ? strtotime($localProg['completed_at']) 
+                        : (!empty($localProg['last_synced_at']) 
+                            ? strtotime($localProg['last_synced_at']) 
+                            : time());
+
+                    $startTime = !empty($localProg['started_at'])
+                        ? strtotime($localProg['started_at'])
+                        : (!empty($localProg['first_started_at'])
+                            ? strtotime($localProg['first_started_at'])
+                            : $actTime);
+
                     $trackMap = [
                         'cmi.core.lesson_status' => 'completed',
                         'cmi.core.lesson_location' => (string)$curSlide,
                         'cmi.core.total_time' => $localProg['total_time'] ?? '',
-                        'timemodified' => null,
+                        'timemodified' => $actTime,
+                        'x.start.time' => $startTime,
                     ];
                     $course['completed_scorms']++;
                 } elseif ($cId === 3) {
@@ -1703,7 +1730,9 @@ foreach ($coursesResponse as $courseIdx => $course) {
                 'suspend_data' => '',
                 'attempts' => $modAttempts,
                 'attempts_history' => $modHistory,
-                'timemodified' => null,
+                'timemodified' => !empty($locProg['last_synced_at']) ? strtotime($locProg['last_synced_at']) : (!empty($locProg['completed_at']) ? strtotime($locProg['completed_at']) : null),
+                'first_started_at' => $locProg['started_at'] ?? $locProg['completed_at'] ?? $locProg['last_synced_at'] ?? null,
+                'last_played_at' => $locProg['last_synced_at'] ?? $locProg['completed_at'] ?? null,
                 'progress_percent' => $pPct,
                 'current_slide' => $isDone ? $tTotSlides : (int)($locProg['slides_viewed'] ?? 0),
                 'total_slides' => $tTotSlides,

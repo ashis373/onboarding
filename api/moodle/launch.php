@@ -23,6 +23,10 @@ if (!$user_id) {
     exit;
 }
 
+if (function_exists('ensureEmployeeCoursesInitialized') && $user_id > 0) {
+    ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+}
+
 // 1. Verify active employee
 $stmt = $conn->prepare("SELECT * FROM user WHERE uid = ?");
 $stmt->bind_param("i", $user_id);

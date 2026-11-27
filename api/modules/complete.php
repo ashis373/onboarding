@@ -12,6 +12,8 @@ $module_id = isset($_POST['module_id']) ? intval($_POST['module_id']) : 0;
 if ($module_id <= 0) { echo json_encode(['success' => false, 'message' => 'Invalid module']); exit; }
 
 // 1. Authoritative update to onboard_employee_courses (Pillar 1)
+// Note: Official course completion is strictly verified by Moodle LMS.
+// Client-side requests only record progress (capped at 99%) and slide bookmarks.
 ensureEmployeeCoursesInitialized($user_id, $conn);
 $modStmt = $conn->prepare("SELECT moodle_course_id FROM onboard_modules WHERE id = ?");
 if ($modStmt) {
@@ -20,8 +22,8 @@ if ($modStmt) {
     $modRes = $modStmt->get_result();
     if ($mRow = $modRes->fetch_assoc()) {
         $mcid = (int)$mRow['moodle_course_id'];
-        if ($mcid > 0) {
-            markEmployeeCourseCompleted($user_id, $mcid, $conn);
+        if ($mcid > 0 && function_exists('updateEmployeeCourseProgress')) {
+            updateEmployeeCourseProgress($user_id, $mcid, 99, null, null, null, $conn);
         }
     }
     $modStmt->close();

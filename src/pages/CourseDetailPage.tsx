@@ -186,8 +186,8 @@ export const CourseDetailPage = () => {
               return hasDate || hasScore || hasTime || hasRealStatus;
             }) : [],
             timemodified: m.timemodified || null,
-            first_started_at: m.first_started_at || null,
-            last_played_at: m.last_played_at || null,
+            first_started_at: m.first_started_at || (isDone ? (m.last_played_at || m.timemodified) : null),
+            last_played_at: m.last_played_at || m.timemodified || null,
             current_slide: currentSlideVal,
             total_slides: totalSlidesCount,
             progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (m.progress_percent !== undefined && m.progress_percent !== null && Number(m.progress_percent) > 0 ? Number(m.progress_percent) : (inProgress ? 35 : 0))),
@@ -268,8 +268,8 @@ export const CourseDetailPage = () => {
               return hasDate || hasScore || hasTime || hasRealStatus;
             }) : [],
             timemodified: sc.timemodified || null,
-            first_started_at: sc.first_started_at || null,
-            last_played_at: sc.last_played_at || null,
+            first_started_at: sc.first_started_at || (isDone ? (sc.last_played_at || sc.timemodified) : null),
+            last_played_at: sc.last_played_at || sc.timemodified || null,
             current_slide: currentSlideVal,
             total_slides: totalSlidesCount,
             progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (sc.progress_percent !== undefined && sc.progress_percent !== null && Number(sc.progress_percent) > 0 ? Number(sc.progress_percent) : (inProgress ? 35 : 0))),
@@ -845,13 +845,16 @@ export const CourseDetailPage = () => {
   const isInProgress = !isCompleted && !isLocked && currentModule.status === 'in_progress';
   const isFailed = !isCompleted && !isLocked && currentModule.status === 'failed';
 
-  const formattedStartedAt = formatDateTime(currentModule.first_started_at);
-  const formattedLastPlayed = formatDateTime(currentModule.last_played_at);
+  const rawStartedAt = currentModule.first_started_at || (isCompleted ? (currentModule.last_played_at || currentModule.timemodified) : null);
+  const rawLastPlayed = currentModule.last_played_at || currentModule.timemodified || currentModule.first_started_at;
+
+  const formattedStartedAt = formatDateTime(rawStartedAt);
+  const formattedLastPlayed = formatDateTime(rawLastPlayed);
   const formattedTimeSpent = formatDuration(currentModule.total_time);
 
   // Total elapsed calendar span between First Started At and Last Activity
-  const elapsedSpan = computeElapsedSpan(currentModule.first_started_at, currentModule.last_played_at);
-  const compactSessionSpan = computeCompactSpan(currentModule.first_started_at, currentModule.last_played_at, currentModule.total_time);
+  const elapsedSpan = computeElapsedSpan(rawStartedAt, rawLastPlayed);
+  const compactSessionSpan = computeCompactSpan(rawStartedAt, rawLastPlayed, currentModule.total_time);
 
   return (
     <Layout activeEmployeeTab="roadmap">

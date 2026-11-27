@@ -196,10 +196,10 @@ if ($alreadyCompleted) {
 }
 
 // Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
+// CRITICAL RULE: track_slide strictly tracks slide bookmarks and progress (capped at 99%).
+// Official course completion is NEVER declared here — only Moodle LMS confirms completion.
 if (function_exists('updateEmployeeCourseProgress') && $userId > 0 && $targetCourseId > 0) {
-    if ($alreadyCompleted) {
-        markEmployeeCourseCompleted($userId, $targetCourseId, $conn);
-    } else {
+    if (!$alreadyCompleted) {
         updateEmployeeCourseProgress($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
     }
 }

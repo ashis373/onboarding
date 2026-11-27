@@ -17,6 +17,11 @@ if (!$user_id) {
     exit;
 }
 
+// Automatically ensure 10 rows in onboard_employee_courses exist for this user
+if (function_exists('ensureEmployeeCoursesInitialized')) {
+    ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+}
+
 // Check if user is admin (user_role = 1 OR specific UIDs)
 $isAdmin = false;
 if (in_array((string)$user_id, ['26', '64', '205'], true)) {

@@ -52,6 +52,11 @@ if (session_status() === PHP_SESSION_ACTIVE) {
     session_write_close();
 }
 
+// Ensure 10 rows in onboard_employee_courses exist for this user (Single Source of Truth)
+if (function_exists('ensureEmployeeCoursesInitialized') && $user_id > 0) {
+    ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+}
+
 // 1. Verify employee identity and active status
 // Status Rule: status = 0 (Currently Active), status = 1 (Left company / Inactive)
 $stmt = $conn->prepare("SELECT * FROM user WHERE uid = ?");
@@ -875,7 +880,7 @@ foreach ($coursesResponse as $courseIdx => $course) {
                     in_array(strtolower((string)($localProg['status'] ?? '')), ['completed', 'passed', 'in_progress', 'incomplete', 'failed'], true)
                 );
                 $skipLockedFutureCourse = ($seqLocking && $foundFirstUncompleted && !$hasAnyOverride && !$hasRealLocalProgress && $syncCourseId <= 0 && empty($_GET['force_refresh']) && empty($_GET['refresh_all']));
-                if (($isMoodleCourseCompleted || $skipCompletedOnSync) && empty($_GET['force_refresh']) && empty($_GET['refresh_all'])) {
+                if (($isMoodleCourseCompleted || $skipCompletedOnSync || ($isLocalCompleted && !$isAssessment)) && empty($_GET['force_refresh']) && empty($_GET['refresh_all'])) {
                     $isDone = true;
                     $status = 'completed';
                     $progPercent = 100;

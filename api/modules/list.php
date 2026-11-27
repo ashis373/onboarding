@@ -2,10 +2,14 @@
 header("Content-Type: application/json; charset=UTF-8");
 $NEED_PDO = false;
 require_once '../db.php';
+require_once __DIR__ . '/../course_helper.php';
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
 
 $user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
 if (!$user_id) { echo json_encode(['success' => false, 'message' => 'Not logged in']); exit; }
+
+// Ensure 10 rows in onboard_employee_courses are initialized (Single Source of Truth)
+ensureEmployeeCoursesInitialized((int)$user_id, $conn);
 
 // Detect optional columns safely
 $hasPrereq = false;
@@ -30,9 +34,14 @@ $sql = "SELECT m.id, m.title, m.type, m.description, m.duration_minutes, m.video
                  WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1
                  ELSE IFNULL(p.is_completed, 0)
                END AS is_completed,
+               CASE 
+                 WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed'
+                 WHEN ec.status = 'in_progress' OR p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
+                 ELSE COALESCE(ec.status, p.status, 'not_started')
+               END AS status,
                p.started_at, p.last_viewed_at, 
                COALESCE(ec.progress_percent, p.progress_pct, 0) AS progress_pct, 
-               COALESCE(p.time_spent_seconds, 0) AS time_spent_seconds
+               COALESCE(ec.total_time, p.time_spent_seconds, 0) AS time_spent_seconds
         FROM onboard_modules m
         LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
         LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))

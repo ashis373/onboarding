@@ -9,6 +9,9 @@ require_once __DIR__ . '/sync_user.php';
 if (file_exists(__DIR__ . '/../deadline_helper.php')) {
     require_once __DIR__ . '/../deadline_helper.php';
 }
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -625,16 +628,33 @@ if ($seqLocking && $cmid) {
 
     // Strict Invalidation 2: If local database shows course completed, destroy token immediately
     if ($cachedAuth && $currModIdForCheck > 0) {
-        $chkDoneLocal = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
-        if ($chkDoneLocal) {
-            $chkDoneLocal->bind_param("ii", $user_id, $currModIdForCheck);
-            $chkDoneLocal->execute();
-            $dlRes = $chkDoneLocal->get_result()->fetch_assoc();
-            $chkDoneLocal->close();
-            if ($dlRes && ((int)$dlRes['is_completed'] === 1 || strtolower((string)$dlRes['status']) === 'completed' || (int)($dlRes['progress_percent'] ?? 0) === 100)) {
-                unset($_SESSION[$authCacheKey]);
-                $cachedAuth = null;
+        $dlCourseId = $courseid;
+        if (!$dlCourseId) {
+            $chkC = $conn->query("SELECT moodle_course_id FROM onboard_modules WHERE id = " . (int)$currModIdForCheck . " LIMIT 1");
+            if ($chkC && $rowC = $chkC->fetch_assoc()) $dlCourseId = (int)$rowC['moodle_course_id'];
+        }
+        $dlIsDone = false;
+        if ($dlCourseId > 0) {
+            $chkDoneEc = $conn->query("SELECT is_completed, status FROM onboard_employee_courses WHERE user_id = {$user_id} AND moodle_course_id = {$dlCourseId} LIMIT 1");
+            if ($chkDoneEc && $ecR = $chkDoneEc->fetch_assoc()) {
+                $dlIsDone = ((int)$ecR['is_completed'] === 1 || $ecR['status'] === 'completed');
             }
+        }
+        if (!$dlIsDone) {
+            $chkDoneLocal = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
+            if ($chkDoneLocal) {
+                $chkDoneLocal->bind_param("ii", $user_id, $currModIdForCheck);
+                $chkDoneLocal->execute();
+                $dlRes = $chkDoneLocal->get_result()->fetch_assoc();
+                $chkDoneLocal->close();
+                if ($dlRes && ((int)$dlRes['is_completed'] === 1 || strtolower((string)$dlRes['status']) === 'completed' || (int)($dlRes['progress_percent'] ?? 0) === 100)) {
+                    $dlIsDone = true;
+                }
+            }
+        }
+        if ($dlIsDone) {
+            unset($_SESSION[$authCacheKey]);
+            $cachedAuth = null;
         }
     }
 
@@ -662,16 +682,24 @@ if ($seqLocking && $cmid) {
                 $currScoId = (int)$cmidMasterMap[$currCmid]['scoid'];
             }
 
-            // Check local progress table (strictly scoped to authenticated hexa_uid)
+            // Check single source of truth table: onboard_employee_courses
             $localIsDone = false;
-            $chkCurrProg = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
-            if ($chkCurrProg) {
-                $chkCurrProg->bind_param("ii", $user_id, $currModId);
-                $chkCurrProg->execute();
-                $currRes = $chkCurrProg->get_result()->fetch_assoc();
-                $chkCurrProg->close();
-                if ($currRes && ((int)$currRes['is_completed'] === 1 || strtolower((string)$currRes['status']) === 'completed' || (int)($currRes['progress_percent'] ?? 0) === 100)) {
-                    $localIsDone = true;
+            if ($currCourseId > 0) {
+                $chkEc = $conn->query("SELECT is_completed, status FROM onboard_employee_courses WHERE user_id = {$user_id} AND moodle_course_id = {$currCourseId} LIMIT 1");
+                if ($chkEc && $ecRow = $chkEc->fetch_assoc()) {
+                    $localIsDone = ((int)$ecRow['is_completed'] === 1 || $ecRow['status'] === 'completed');
+                }
+            }
+            if (!$localIsDone) {
+                $chkCurrProg = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
+                if ($chkCurrProg) {
+                    $chkCurrProg->bind_param("ii", $user_id, $currModId);
+                    $chkCurrProg->execute();
+                    $currRes = $chkCurrProg->get_result()->fetch_assoc();
+                    $chkCurrProg->close();
+                    if ($currRes && ((int)$currRes['is_completed'] === 1 || strtolower((string)$currRes['status']) === 'completed' || (int)($currRes['progress_percent'] ?? 0) === 100)) {
+                        $localIsDone = true;
+                    }
                 }
             }
 
@@ -682,15 +710,11 @@ if ($seqLocking && $cmid) {
             if ($moodleVerif['verified']) {
                 if ($moodleVerif['is_completed']) {
                     $isCourseDone = true;
-                    // Reconcile local database to completed
-                    $conn->query("UPDATE onboard_module_progress SET is_completed = 1, status = 'completed', progress_percent = 100, last_synced_at = NOW() WHERE user_id = {$user_id} AND module_id = {$currModId}");
-                } else {
-                    // Moodle authoritatively verifies this course is incomplete
-                    $isCourseDone = false;
-                    if ($localIsDone) {
-                        // Heal incorrect local completed flag
-                        $conn->query("UPDATE onboard_module_progress SET is_completed = 0, status = 'in_progress', progress_percent = CASE WHEN progress_percent >= 100 THEN 0 ELSE progress_percent END WHERE user_id = {$user_id} AND module_id = {$currModId}");
+                    if ($currCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
+                        markEmployeeCourseCompleted((int)$user_id, (int)$currCourseId, $conn);
                     }
+                } else {
+                    $isCourseDone = false;
                 }
             } else {
                 // If Moodle API is unavailable / error, fail safe: use verified local record
@@ -757,35 +781,29 @@ if ($seqLocking && $cmid) {
             }
             $prevTitle = $prevMod['title'];
 
-            // 1. Local Database Verification (strictly scoped to authenticated hexa_uid)
+            // 1. Database Verification: Check onboard_employee_courses
             $isPrevDone = false;
-            $chkProg = $conn->prepare("
-                SELECT p.is_completed, p.status, p.progress_percent, p.slides_viewed, p.total_slides 
-                FROM onboard_module_progress p
-                LEFT JOIN onboard_modules m ON m.id = p.module_id
-                WHERE p.user_id = ? 
-                  AND (
-                      p.module_id = ? 
-                      OR (? > 0 AND m.moodle_cmid = ?)
-                      OR (? > 0 AND m.moodle_course_id = ?)
-                  )
-                ORDER BY p.is_completed DESC, p.progress_percent DESC 
-                LIMIT 1
-            ");
-            if ($chkProg) {
-                $chkProg->bind_param("iiiiii", $user_id, $prevModId, $prevCmid, $prevCmid, $prevCourseId, $prevCourseId);
-                $chkProg->execute();
-                $pRes = $chkProg->get_result()->fetch_assoc();
-                $chkProg->close();
-                if ($pRes) {
-                    $pSt = strtolower(trim((string)($pRes['status'] ?? '')));
-                    $pDone = (int)($pRes['is_completed'] ?? 0);
-                    $pPct = (int)($pRes['progress_percent'] ?? 0);
-                    $pViewed = (int)($pRes['slides_viewed'] ?? 0);
-                    $pTot = (int)($pRes['total_slides'] ?? 0);
-                    // Prerequisite completion is strictly Moodle-authoritative: must be 'completed' or 'passed'.
-                    // Viewing slides alone (slides_viewed >= total_slides) NEVER unlocks the next course.
-                    if (($pDone === 1 && $pPct >= 100) || in_array($pSt, ['completed', 'passed'], true)) {
+            if ($prevCourseId > 0) {
+                $chkPrevEc = $conn->query("SELECT is_completed, status FROM onboard_employee_courses WHERE user_id = {$user_id} AND moodle_course_id = {$prevCourseId} LIMIT 1");
+                if ($chkPrevEc && $pEcRow = $chkPrevEc->fetch_assoc()) {
+                    if ((int)$pEcRow['is_completed'] === 1 || $pEcRow['status'] === 'completed') {
+                        $isPrevDone = true;
+                    }
+                }
+            }
+            if (!$isPrevDone) {
+                $chkProg = $conn->prepare("
+                    SELECT p.is_completed, p.status, p.progress_percent
+                    FROM onboard_module_progress p
+                    WHERE p.user_id = ? AND p.module_id = ?
+                    LIMIT 1
+                ");
+                if ($chkProg) {
+                    $chkProg->bind_param("ii", $user_id, $prevModId);
+                    $chkProg->execute();
+                    $pRes = $chkProg->get_result()->fetch_assoc();
+                    $chkProg->close();
+                    if ($pRes && ((int)$pRes['is_completed'] === 1 || in_array(strtolower((string)$pRes['status']), ['completed', 'passed'], true))) {
                         $isPrevDone = true;
                     }
                 }
@@ -802,20 +820,8 @@ if ($seqLocking && $cmid) {
                 }
                 if ($prevMoodleVerif['verified'] && $prevMoodleVerif['is_completed']) {
                     $isPrevDone = true;
-                    // Self-healing: Reconcile verified completion to local database (strictly for hexa_uid)
-                    if ($prevModId > 0) {
-                        $sUid = (int)$user_id;
-                        $conn->query("
-                            INSERT INTO onboard_module_progress 
-                                (user_id, module_id, status, progress_percent, is_completed, last_synced_at)
-                            VALUES 
-                                ({$sUid}, {$prevModId}, 'completed', 100, 1, NOW())
-                            ON DUPLICATE KEY UPDATE 
-                                status = 'completed',
-                                progress_percent = 100,
-                                is_completed = 1,
-                                last_synced_at = NOW()
-                        ");
+                    if ($prevCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
+                        markEmployeeCourseCompleted((int)$user_id, (int)$prevCourseId, $conn);
                     }
                 } elseif (!$prevMoodleVerif['verified'] && !empty($prevMoodleVerif['error'])) {
                     $isTransientMoodleBusy = true;

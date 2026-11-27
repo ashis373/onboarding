@@ -8,6 +8,9 @@
  */
 
 require_once __DIR__ . '/client.php';
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 /**
  * Ensures an employee is mapped, exists in Moodle, enrolled in Onboarding (Course 2),
@@ -53,6 +56,9 @@ function autoSyncMoodleUser($hexaUid, $conn) {
         // Throttle: Only query all Moodle category course enrollments if not synced in the last hour
         if (time() - $lastSync > 3600) {
             syncCategoryCoursesAndEnrollments($moodleUserId, $conn, 1);
+        }
+        if (function_exists('ensureEmployeeCoursesInitialized')) {
+            ensureEmployeeCoursesInitialized((int)$hexaUid, $conn);
         }
         return $moodleUserId;
     }
@@ -182,6 +188,10 @@ function autoSyncMoodleUser($hexaUid, $conn) {
             $stmtSave->bind_param("isi", $hexaUid, $username, $moodleUserId);
             $stmtSave->execute();
             $stmtSave->close();
+        }
+
+        if (function_exists('ensureEmployeeCoursesInitialized')) {
+            ensureEmployeeCoursesInitialized((int)$hexaUid, $conn);
         }
 
         return $moodleUserId;
@@ -422,164 +432,14 @@ function persistMoodleTrackingToLocalSql($conn, $userId, $enrichedCourses) {
             $attempts = (int)($mod['attempts'] ?? 0);
             $suspendData = $mod['suspend_data'] ?? '';
 
-            // Skip inserting blank rows for unstarted modules when live Moodle confirms 0 progress; clear stale completion if verified
-            if ($moodleVerified && $isCompleted === 0 && $status === 'not_started' && $progressPercent === 0) {
-                $clrStmt = $conn->prepare("
-                    UPDATE onboard_module_progress
-                    SET status = 'not_started',
-                        is_completed = 0,
-                        progress_percent = 0,
-                        highest_progress_percent = 0,
-                        slides_viewed = 0,
-                        total_slides = CASE WHEN ? > 0 THEN ? ELSE total_slides END,
-                        lesson_location = NULL,
-                        attempts = 0,
-                        last_synced_at = NOW()
-                    WHERE user_id = ? AND module_id = ?
-                      AND (is_completed = 1 OR status = 'completed' OR progress_percent > 0)
-                ");
-                if ($clrStmt) {
-                    $clrStmt->bind_param("iiii", $totalSlides, $totalSlides, $userId, $moduleId);
-                    $clrStmt->execute();
-                    $clrStmt->close();
+            // Sync with Single Source of Truth Pillar 1: onboard_employee_courses
+            $cCourseId = (int)($course['id'] ?? 0);
+            if ($cCourseId > 0 && $cCourseId !== 3 && $userId > 0) {
+                if ($isCompleted) {
+                    markEmployeeCourseCompleted((int)$userId, $cCourseId, $conn);
+                } else {
+                    updateEmployeeCourseProgress((int)$userId, $cCourseId, (int)$progressPercent, $locStr, $suspendData, $totalTimeStr, $conn);
                 }
-                continue;
-            }
-
-            // 2. Upsert into onboard_module_progress (Moodle-verified state takes priority over stale local flags)
-            if ($moodleVerified) {
-                $progStmt = $conn->prepare("
-                    INSERT INTO onboard_module_progress 
-                      (user_id, module_id, status, progress_percent, highest_progress_percent, score, highest_score, passing_score, total_time, total_time_seconds, attempts, suspend_data, is_completed, slides_viewed, total_slides, lesson_location, last_synced_at)
-                    VALUES 
-                      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-                    ON DUPLICATE KEY UPDATE
-                      status = VALUES(status),
-                      progress_percent = VALUES(progress_percent),
-                      highest_progress_percent = CASE WHEN VALUES(is_completed) = 1 THEN 100 ELSE VALUES(progress_percent) END,
-                      score = COALESCE(VALUES(score), onboard_module_progress.score),
-                      highest_score = GREATEST(COALESCE(onboard_module_progress.highest_score, 0), COALESCE(VALUES(score), 0)),
-                      total_time = CASE 
-                        WHEN VALUES(total_time_seconds) >= IFNULL(onboard_module_progress.total_time_seconds, 0) THEN VALUES(total_time)
-                        ELSE onboard_module_progress.total_time
-                      END,
-                      total_time_seconds = GREATEST(IFNULL(onboard_module_progress.total_time_seconds, 0), VALUES(total_time_seconds)),
-                      attempts = GREATEST(IFNULL(onboard_module_progress.attempts, 0), VALUES(attempts)),
-                      suspend_data = CASE 
-                        WHEN VALUES(suspend_data) IS NOT NULL AND VALUES(suspend_data) != '' THEN VALUES(suspend_data)
-                        ELSE onboard_module_progress.suspend_data
-                      END,
-                      is_completed = VALUES(is_completed),
-                      lesson_location = CASE
-                        WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                            THEN CONCAT('Page ', CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END, '/', CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END)
-                        ELSE VALUES(lesson_location)
-                      END,
-                      slides_viewed = CASE
-                        WHEN VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                            THEN CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END
-                        ELSE VALUES(slides_viewed)
-                      END,
-                      total_slides = CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE onboard_module_progress.total_slides END,
-                      last_synced_at = NOW()
-                ");
-            } else {
-                $progStmt = $conn->prepare("
-                    INSERT INTO onboard_module_progress 
-                      (user_id, module_id, status, progress_percent, highest_progress_percent, score, highest_score, passing_score, total_time, total_time_seconds, attempts, suspend_data, is_completed, slides_viewed, total_slides, lesson_location, last_synced_at)
-                    VALUES 
-                      (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-                    ON DUPLICATE KEY UPDATE
-                      status = CASE 
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 'completed'
-                        WHEN VALUES(status) IN ('completed', 'passed') OR VALUES(is_completed) = 1 THEN 'completed'
-                        WHEN VALUES(status) = 'failed' THEN 'failed'
-                        WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN 'in_progress'
-                        WHEN IFNULL(onboard_module_progress.status, '') IN ('completed', 'passed') THEN 'completed'
-                        WHEN IFNULL(onboard_module_progress.status, '') = 'in_progress' THEN 'in_progress'
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.status, 'not_started')
-                        ELSE VALUES(status)
-                      END,
-                      progress_percent = CASE
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 100
-                        WHEN VALUES(status) IN ('completed', 'passed') OR VALUES(is_completed) = 1 THEN 100
-                        WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN GREATEST(IFNULL(onboard_module_progress.progress_percent, 0), VALUES(progress_percent))
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.progress_percent, 0)
-                        ELSE GREATEST(IFNULL(onboard_module_progress.progress_percent, 0), VALUES(progress_percent))
-                      END,
-                      highest_progress_percent = CASE
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 100
-                        WHEN VALUES(status) IN ('completed', 'passed') OR VALUES(is_completed) = 1 THEN 100
-                        WHEN VALUES(status) IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN GREATEST(IFNULL(onboard_module_progress.highest_progress_percent, 0), VALUES(progress_percent))
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.highest_progress_percent, 0)
-                        ELSE GREATEST(IFNULL(onboard_module_progress.highest_progress_percent, 0), VALUES(progress_percent))
-                      END,
-                      score = COALESCE(VALUES(score), onboard_module_progress.score),
-                      highest_score = GREATEST(COALESCE(onboard_module_progress.highest_score, 0), COALESCE(VALUES(score), 0)),
-                      total_time = CASE 
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.total_time, '00:00:00')
-                        WHEN VALUES(total_time_seconds) >= IFNULL(onboard_module_progress.total_time_seconds, 0) THEN VALUES(total_time)
-                        ELSE onboard_module_progress.total_time
-                      END,
-                      total_time_seconds = CASE
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.total_time_seconds, 0)
-                        ELSE GREATEST(IFNULL(onboard_module_progress.total_time_seconds, 0), VALUES(total_time_seconds))
-                      END,
-                      attempts = CASE
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.attempts, 0)
-                        ELSE GREATEST(IFNULL(onboard_module_progress.attempts, 0), VALUES(attempts))
-                      END,
-                      suspend_data = CASE 
-                        WHEN VALUES(suspend_data) IS NOT NULL AND VALUES(suspend_data) != '' THEN VALUES(suspend_data)
-                        ELSE onboard_module_progress.suspend_data
-                      END,
-                      is_completed = CASE 
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 THEN 1
-                        WHEN VALUES(status) IN ('completed', 'passed') OR VALUES(is_completed) = 1 THEN 1
-                        ELSE 0 
-                      END,
-                      lesson_location = CASE
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 OR VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                            THEN CONCAT('Page ', CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END, '/', CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END)
-                        WHEN VALUES(status) = 'not_started' OR VALUES(lesson_location) IS NULL OR TRIM(VALUES(lesson_location)) = '' OR VALUES(lesson_location) IN ('Page 0/10', 'Page 0/17', 'Page 0/18', 'Page 0/19', 'Page 0/21', 'Page 0/22')
-                            THEN IFNULL(onboard_module_progress.lesson_location, VALUES(lesson_location))
-                        WHEN VALUES(slides_viewed) >= IFNULL(onboard_module_progress.slides_viewed, 0) 
-                            THEN VALUES(lesson_location)
-                        ELSE IFNULL(onboard_module_progress.lesson_location, VALUES(lesson_location))
-                      END,
-                      slides_viewed = CASE
-                        WHEN IFNULL(onboard_module_progress.is_completed, 0) = 1 OR VALUES(is_completed) = 1 OR VALUES(status) IN ('completed', 'passed')
-                            THEN CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE IFNULL(onboard_module_progress.total_slides, 10) END
-                        WHEN VALUES(status) = 'not_started' AND VALUES(is_completed) = 0 AND VALUES(total_time_seconds) = 0 THEN IFNULL(onboard_module_progress.slides_viewed, 0)
-                        ELSE GREATEST(IFNULL(onboard_module_progress.slides_viewed, 0), VALUES(slides_viewed))
-                      END,
-                      total_slides = CASE WHEN VALUES(total_slides) > 0 THEN VALUES(total_slides) ELSE onboard_module_progress.total_slides END,
-                      last_synced_at = NOW()
-                ");
-            }
-
-            if ($progStmt) {
-                $progStmt->bind_param(
-                    "iisiiddisiisiiss",
-                    $userId,
-                    $moduleId,
-                    $status,
-                    $progressPercent,
-                    $progressPercent,
-                    $score,
-                    $score,
-                    $passingScore,
-                    $totalTimeStr,
-                    $totalTimeSec,
-                    $attempts,
-                    $suspendData,
-                    $isCompleted,
-                    $curSlide,
-                    $totalSlides,
-                    $locStr
-                );
-                $progStmt->execute();
-                $progStmt->close();
             }
 
             $isModuleAssessment = (($modRow['type'] ?? '') === 'assessment');
@@ -705,17 +565,14 @@ function getLiveEmployeeAuditSummary($conn, $moodleUserId, $hexaUid = 0) {
     ], $conn);
 
     if (!is_array($coursesResponse) || !empty($coursesResponse['error'])) {
-        // Fallback strictly to onboard_module_progress in DB (no fake sessions or attempt fallbacks)
+        // Fallback strictly to onboard_employee_courses in DB
         $dbCompleted = 0;
-        $dbTotal = 4;
+        $dbTotal = 10;
         $lookupUid = $hexaUid > 0 ? $hexaUid : (int)$moodleUserId;
         $stmt = $conn->prepare("
-            SELECT COUNT(DISTINCT p.module_id) AS cnt
-            FROM onboard_module_progress p
-            JOIN onboard_modules m ON m.id = p.module_id AND m.is_active = 1 AND m.moodle_course_id IS NOT NULL
-            WHERE p.user_id = ?
-              AND (p.is_completed = 1 OR p.status = 'completed')
-              AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
+            SELECT COUNT(*) AS cnt 
+            FROM onboard_employee_courses 
+            WHERE user_id = ? AND (is_completed = 1 OR status = 'completed')
         ");
         if ($stmt) {
             $stmt->bind_param("i", $lookupUid);

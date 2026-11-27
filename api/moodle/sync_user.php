@@ -491,48 +491,6 @@ function persistMoodleTrackingToLocalSql($conn, $userId, $enrichedCourses) {
                     }
                 }
             }
-
-            // 4. Record study session checkpoint in onboard_module_sessions if time spent > 0
-            if ($totalTimeSec > 0 || $progressPercent > 0) {
-                $tblCheck = $conn->query("SHOW TABLES LIKE 'onboard_module_sessions'");
-                if ($tblCheck && $tblCheck->num_rows > 0) {
-                    $chkSess = $conn->prepare("
-                        SELECT id FROM onboard_module_sessions 
-                        WHERE user_id = ? AND module_id = ? AND recorded_at >= DATE_SUB(NOW(), INTERVAL 10 MINUTE)
-                        LIMIT 1
-                    ");
-                    if ($chkSess) {
-                        $chkSess->bind_param("ii", $userId, $moduleId);
-                        $chkSess->execute();
-                        $recentSess = $chkSess->get_result()->fetch_assoc();
-                        $chkSess->close();
-
-                        if (!$recentSess) {
-                            $insSess = $conn->prepare("
-                                INSERT INTO onboard_module_sessions
-                                  (user_id, module_id, session_time, session_seconds, progress_percent, score, status, suspend_data, recorded_at)
-                                VALUES
-                                  (?, ?, ?, ?, ?, ?, ?, ?, NOW())
-                            ");
-                            if ($insSess) {
-                                $insSess->bind_param(
-                                    "iisiidss",
-                                    $userId,
-                                    $moduleId,
-                                    $totalTimeStr,
-                                    $totalTimeSec,
-                                    $progressPercent,
-                                    $score,
-                                    $status,
-                                    $suspendData
-                                );
-                                $insSess->execute();
-                                $insSess->close();
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

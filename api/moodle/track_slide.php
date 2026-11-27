@@ -195,19 +195,6 @@ if ($alreadyCompleted) {
     $visitedList = range(1, $uniqueCount);
 }
 
-// Record in onboard_module_sessions
-$sessStmt = $conn->prepare("
-    INSERT INTO onboard_module_sessions 
-        (user_id, module_id, slides_viewed, progress_percent, status, lesson_location, recorded_at)
-    VALUES 
-        (?, ?, ?, ?, ?, ?, NOW())
-");
-if ($sessStmt) {
-    $sessStmt->bind_param('iiiiss', $userId, $targetModId, $currentSlide, $serverProgressPercent, $statusStr, $locStr);
-    $sessStmt->execute();
-    $sessStmt->close();
-}
-
 // Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
 if (function_exists('updateEmployeeCourseProgress') && $userId > 0 && $targetCourseId > 0) {
     if ($alreadyCompleted) {

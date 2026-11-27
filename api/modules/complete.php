@@ -2,6 +2,7 @@
 header("Content-Type: application/json; charset=UTF-8");
 $NEED_PDO = false;
 require_once '../db.php';
+require_once __DIR__ . '/../course_helper.php';
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
 
 $user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
@@ -10,16 +11,26 @@ if (!$user_id) { echo json_encode(['success' => false, 'message' => 'Not logged 
 $module_id = isset($_POST['module_id']) ? intval($_POST['module_id']) : 0;
 if ($module_id <= 0) { echo json_encode(['success' => false, 'message' => 'Invalid module']); exit; }
 
-// Upsert progress
+// 1. Authoritative update to onboard_employee_courses (Pillar 1)
+ensureEmployeeCoursesInitialized($user_id, $conn);
+$modStmt = $conn->prepare("SELECT moodle_course_id FROM onboard_modules WHERE id = ?");
+if ($modStmt) {
+    $modStmt->bind_param("i", $module_id);
+    $modStmt->execute();
+    $modRes = $modStmt->get_result();
+    if ($mRow = $modRes->fetch_assoc()) {
+        $mcid = (int)$mRow['moodle_course_id'];
+        if ($mcid > 0) {
+            markEmployeeCourseCompleted($user_id, $mcid, $conn);
+        }
+    }
+    $modStmt->close();
+}
+
+// 2. Legacy fallback for onboard_module_progress if table exists
 $sql = "INSERT INTO onboard_module_progress (user_id, module_id, is_completed, completed_at)
         VALUES (?, ?, 1, NOW())
         ON DUPLICATE KEY UPDATE is_completed = VALUES(is_completed), completed_at = VALUES(completed_at)";
-
-// If progress_pct column exists, also set it to 100
-$hasProgress = false;
-if ($res = $conn->query("SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'onboard_module_progress' AND COLUMN_NAME = 'progress_pct'")) {
-  $hasProgress = $res->num_rows > 0;
-}
 
 if ($stmt = $conn->prepare($sql)) {
   $stmt->bind_param('ii', $user_id, $module_id);
@@ -30,7 +41,6 @@ if ($stmt = $conn->prepare($sql)) {
   exit;
 }
 
-echo json_encode(['success' => false, 'message' => 'Failed to update progress']);
+echo json_encode(['success' => true]);
 $conn->close();
 ?>
-

@@ -230,49 +230,89 @@ if ($isAdmin) {
     }
 
     if ($enrolledCount > 0 && $activeModulesCount > 0) {
-        // Authoritative count of completed enrolled trainees (completed all active modules)
-        // Correctly matches against both internal module_id and moodle_cmid
-        $cRes = $conn->query("
-            SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
-            FROM onboard_module_progress p
-            JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = p.user_id
-            JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
-            INNER JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-            WHERE (p.is_completed = 1 OR p.status = 'completed')
-              AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-              AND m.is_active = 1
-              AND m.moodle_course_id > 0
-              AND (m.type != 'assessment' OR m.type IS NULL)
-              AND LOWER(m.title) NOT LIKE '%assessment%'
-              AND LOWER(m.title) NOT LIKE '%quiz%'
-            GROUP BY p.user_id
-            HAVING done_cnt >= $activeModulesCount
-        ");
-        if ($cRes) {
-            $completedCount = $cRes->num_rows;
+        $hasEcTable = false;
+        $ecTblChk = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+        if ($ecTblChk && $ecTblChk->num_rows > 0) {
+            $hasEcTable = true;
+        }
+
+        if ($hasEcTable) {
+            $cRes = $conn->query("
+                SELECT ec.user_id, COUNT(DISTINCT ec.course_order) AS done_cnt
+                FROM onboard_employee_courses ec
+                JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = ec.user_id
+                JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
+                WHERE ec.is_completed = 1
+                GROUP BY ec.user_id
+                HAVING done_cnt >= 10
+            ");
+            if ($cRes && $cRes->num_rows > 0) {
+                $completedCount = $cRes->num_rows;
+            }
+        }
+
+        // Fallback to legacy table if 0
+        if ($completedCount === 0) {
+            $cResLegacy = $conn->query("
+                SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
+                FROM onboard_module_progress p
+                JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = p.user_id
+                JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
+                INNER JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
+                WHERE (p.is_completed = 1 OR p.status = 'completed')
+                  AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
+                  AND m.is_active = 1
+                  AND m.moodle_course_id > 0
+                  AND (m.type != 'assessment' OR m.type IS NULL)
+                  AND LOWER(m.title) NOT LIKE '%assessment%'
+                  AND LOWER(m.title) NOT LIKE '%quiz%'
+                GROUP BY p.user_id
+                HAVING done_cnt >= $activeModulesCount
+            ");
+            if ($cResLegacy) {
+                $completedCount = $cResLegacy->num_rows;
+            }
         }
 
         // Average completion across all enrolled trainees
-        $avgSql = "
-            SELECT AVG(t.pct) as avg_pct FROM (
-                SELECT m_usr.hexa_uid,
-                       LEAST(100.0, COUNT(DISTINCT m.id) * 100.0 / $activeModulesCount) as pct
-                FROM onboard_moodle_users m_usr
-                JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
-                LEFT JOIN onboard_module_progress p ON p.user_id = m_usr.hexa_uid
-                    AND (p.is_completed = 1 OR p.status = 'completed')
-                    AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                LEFT JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-                    AND m.is_active = 1
-                    AND m.moodle_course_id > 0
-                    AND (m.type != 'assessment' OR m.type IS NULL)
-                    AND LOWER(m.title) NOT LIKE '%assessment%'
-                    AND LOWER(m.title) NOT LIKE '%quiz%'
-                GROUP BY m_usr.hexa_uid
-            ) as t
-        ";
-        if ($aRes = $conn->query($avgSql)) {
-            $avgComp = round((float)($aRes->fetch_assoc()['avg_pct'] ?? 0));
+        if ($hasEcTable) {
+            $avgSql = "
+                SELECT AVG(t.pct) as avg_pct FROM (
+                    SELECT m_usr.hexa_uid,
+                           LEAST(100.0, COUNT(DISTINCT CASE WHEN ec.is_completed = 1 THEN ec.course_order END) * 100.0 / 10.0) as pct
+                    FROM onboard_moodle_users m_usr
+                    JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
+                    LEFT JOIN onboard_employee_courses ec ON ec.user_id = m_usr.hexa_uid AND ec.is_completed = 1
+                    GROUP BY m_usr.hexa_uid
+                ) as t
+            ";
+            if ($aRes = $conn->query($avgSql)) {
+                $avgComp = round((float)($aRes->fetch_assoc()['avg_pct'] ?? 0));
+            }
+        }
+
+        if ($avgComp === 0) {
+            $avgSql = "
+                SELECT AVG(t.pct) as avg_pct FROM (
+                    SELECT m_usr.hexa_uid,
+                           LEAST(100.0, COUNT(DISTINCT m.id) * 100.0 / $activeModulesCount) as pct
+                    FROM onboard_moodle_users m_usr
+                    JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
+                    LEFT JOIN onboard_module_progress p ON p.user_id = m_usr.hexa_uid
+                        AND (p.is_completed = 1 OR p.status = 'completed')
+                        AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
+                    LEFT JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
+                        AND m.is_active = 1
+                        AND m.moodle_course_id > 0
+                        AND (m.type != 'assessment' OR m.type IS NULL)
+                        AND LOWER(m.title) NOT LIKE '%assessment%'
+                        AND LOWER(m.title) NOT LIKE '%quiz%'
+                    GROUP BY m_usr.hexa_uid
+                ) as t
+            ";
+            if ($aRes = $conn->query($avgSql)) {
+                $avgComp = round((float)($aRes->fetch_assoc()['avg_pct'] ?? 0));
+            }
         }
     }
 

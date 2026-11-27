@@ -99,8 +99,26 @@ $uRow = $uCountRes ? $uCountRes->fetch_assoc() : [];
 $totalStaff = intval($uRow['current_staff'] ?? 0);
 $notEnrolled = max(0, $totalStaff - $currentEnrolled);
 
-// 4. Batch progress query
+// 4. Batch progress query (Prioritize Pillar 1: onboard_employee_courses)
 $dbProgressMap = [];
+$hasEc = false;
+$chkEc = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+if ($chkEc && $chkEc->num_rows > 0) {
+    $hasEc = true;
+    $ecRes = $conn->query("
+        SELECT user_id, COUNT(DISTINCT course_order) AS done_cnt
+        FROM onboard_employee_courses
+        WHERE is_completed = 1
+        GROUP BY user_id
+    ");
+    if ($ecRes) {
+        while ($ecRow = $ecRes->fetch_assoc()) {
+            $dbProgressMap[(int)$ecRow['user_id']] = (int)$ecRow['done_cnt'];
+        }
+    }
+}
+
+// Fallback to onboard_module_progress for any users not in onboard_employee_courses
 $pRes = $conn->query("
     SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
     FROM onboard_module_progress p
@@ -116,31 +134,20 @@ $pRes = $conn->query("
 ");
 if ($pRes) {
     while ($pRow = $pRes->fetch_assoc()) {
-        $dbProgressMap[(int)$pRow['user_id']] = (int)$pRow['done_cnt'];
+        $uid = (int)$pRow['user_id'];
+        if (!isset($dbProgressMap[$uid])) {
+            $dbProgressMap[$uid] = (int)$pRow['done_cnt'];
+        }
     }
 }
 
 // Completed employees count
 $completedCount = 0;
 if ($totalModules > 0) {
-    $compRes = $conn->query("
-        SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
-        FROM onboard_module_progress p
-        JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = p.user_id
-        JOIN user u ON u.uid = m_usr.hexa_uid AND (IFNULL(u.status, 0) = 0 OR u.status = 'online')
-        INNER JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-        WHERE (p.is_completed = 1 OR p.status = 'completed')
-          AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-          AND m.is_active = 1
-          AND m.moodle_course_id > 0
-          AND (m.type != 'assessment' OR m.type IS NULL)
-          AND LOWER(m.title) NOT LIKE '%assessment%'
-          AND LOWER(m.title) NOT LIKE '%quiz%'
-        GROUP BY p.user_id
-        HAVING done_cnt >= $totalModules
-    ");
-    if ($compRes) {
-        $completedCount = $compRes->num_rows;
+    foreach ($dbProgressMap as $uid => $dCnt) {
+        if ($dCnt >= $totalModules) {
+            $completedCount++;
+        }
     }
 }
 

@@ -32,11 +32,15 @@ if (tableExists($conn, 'onboard_sequence_items')) {
     $data['items'] = intval($pdo->query('SELECT COUNT(*) FROM onboard_sequence_items'.($groupId?' WHERE section_id IN (SELECT id FROM onboard_sections WHERE group_id='.(int)$groupId.')':''))->fetchColumn());
 }
 
-// module completions from onboard_module_progress
-if (tableExists($conn, 'onboard_module_progress')) {
-    $mc = intval($pdo->query('SELECT COUNT(*) FROM onboard_module_progress WHERE is_completed=1')->fetchColumn());
-    $data['module_completions'] = $mc;
+// module completions from onboard_employee_courses with fallback to onboard_module_progress
+$mc = 0;
+if (tableExists($conn, 'onboard_employee_courses')) {
+    $mc = intval($pdo->query('SELECT COUNT(*) FROM onboard_employee_courses WHERE is_completed = 1')->fetchColumn());
 }
+if ($mc === 0 && tableExists($conn, 'onboard_module_progress')) {
+    $mc = intval($pdo->query('SELECT COUNT(*) FROM onboard_module_progress WHERE is_completed = 1')->fetchColumn());
+}
+$data['module_completions'] = $mc;
 
 if (tableExists($conn, 'onboard_assessment_attempts')) {
     $data['assessment_passes'] = intval($pdo->query('SELECT COUNT(*) FROM onboard_assessment_attempts WHERE is_passed = 1')->fetchColumn());

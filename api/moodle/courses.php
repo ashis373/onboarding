@@ -544,13 +544,55 @@ if (!empty($allCourseIds)) {
     }
 }
 
-// Pre-fetch all existing progress for this user in 1 fast query (0.5ms) to avoid N+1 DB roundtrips
+// Pre-fetch Pillar 1: onboard_employee_courses (Single Source of Truth)
 $userProgressMap = [];
 if ($user_id > 0) {
+    // 1. Fetch authoritative course progress from onboard_employee_courses
+    $chkEcTbl = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+    if ($chkEcTbl && $chkEcTbl->num_rows > 0) {
+        $ecStmt = $conn->prepare("
+            SELECT ec.moodle_course_id, ec.status, ec.progress_percent, ec.is_completed, ec.lesson_location, ec.total_time,
+                   m.id AS module_id
+            FROM onboard_employee_courses ec
+            LEFT JOIN onboard_modules m ON m.moodle_course_id = ec.moodle_course_id
+            WHERE ec.user_id = ?
+        ");
+        if ($ecStmt) {
+            $ecStmt->bind_param("i", $user_id);
+            $ecStmt->execute();
+            $ecRes = $ecStmt->get_result();
+            while ($ec = $ecRes->fetch_assoc()) {
+                $mId = (int)($ec['module_id'] ?? 0);
+                $cData = [
+                    'module_id' => $mId,
+                    'status' => $ec['status'],
+                    'score' => null,
+                    'progress_percent' => (int)$ec['progress_percent'],
+                    'total_time' => $ec['total_time'],
+                    'attempts' => 1,
+                    'slides_viewed' => null,
+                    'total_slides' => null,
+                    'visited_slides' => null,
+                    'is_completed' => (int)$ec['is_completed'],
+                    'lesson_location' => $ec['lesson_location'],
+                ];
+                if ($mId > 0) {
+                    $userProgressMap[$mId] = $cData;
+                }
+                $userProgressMap['moodle_' . (int)$ec['moodle_course_id']] = $cData;
+            }
+            $ecStmt->close();
+        }
+    }
+
+    // 2. Fallback / supplement with legacy onboard_module_progress
     $pRes = $conn->query("SELECT module_id, status, score, progress_percent, total_time, attempts, slides_viewed, total_slides, visited_slides, is_completed, lesson_location FROM onboard_module_progress WHERE user_id = {$user_id}");
     if ($pRes) {
         while ($pr = $pRes->fetch_assoc()) {
-            $userProgressMap[(int)$pr['module_id']] = $pr;
+            $mId = (int)$pr['module_id'];
+            if (!isset($userProgressMap[$mId])) {
+                $userProgressMap[$mId] = $pr;
+            }
         }
     }
 }
@@ -786,7 +828,9 @@ foreach ($coursesResponse as $courseIdx => $course) {
                 }
 
                 // Check pre-fetched local MySQL progress from $userProgressMap (0ms)
-                $localProg = ($targetModId > 0 && isset($userProgressMap[$targetModId])) ? $userProgressMap[$targetModId] : null;
+                $localProg = ($targetModId > 0 && isset($userProgressMap[$targetModId])) 
+                    ? $userProgressMap[$targetModId] 
+                    : ($cId > 0 && isset($userProgressMap['moodle_' . $cId]) ? $userProgressMap['moodle_' . $cId] : null);
                 $isLocalCompleted = false;
                 $isLocalFailed = false;
                 if ($localProg) {
@@ -1590,7 +1634,9 @@ foreach ($coursesResponse as $courseIdx => $course) {
             $tPassScore = $tMod ? (int)($tMod['passing_score'] ?? 80) : 80;
             $isAssess = ($cId === 3 || stripos($tTitle, 'assess') !== false || stripos($tTitle, 'quiz') !== false);
 
-            $locProg = ($tModId > 0 && isset($userProgressMap[$tModId])) ? $userProgressMap[$tModId] : null;
+            $locProg = ($tModId > 0 && isset($userProgressMap[$tModId])) 
+                ? $userProgressMap[$tModId] 
+                : ($cId > 0 && isset($userProgressMap['moodle_' . $cId]) ? $userProgressMap['moodle_' . $cId] : null);
 
             $isDone = $isMoodleCourseCompleted || !empty($locProg['is_completed']) || in_array(strtolower($locProg['status'] ?? ''), ['completed', 'passed'], true);
             $pPct = $isDone ? 100 : (int)($locProg['progress_percent'] ?? 0);

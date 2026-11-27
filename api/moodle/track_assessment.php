@@ -167,24 +167,38 @@ if ($colChk && $colChk->num_rows === 0) {
 }
 
 // 5. Enforce 10 Induction Course Prerequisites
-// All 10 active learning modules must have is_completed = 1
-$prereqQuery = "
-    SELECT COUNT(*) AS total_req,
-           SUM(CASE WHEN IFNULL(p.is_completed, 0) = 1 THEN 1 ELSE 0 END) AS total_done
-    FROM onboard_modules m
-    LEFT JOIN onboard_module_progress p 
-           ON p.module_id = m.id AND p.user_id = {$userId}
-    WHERE m.is_active = 1
-      AND m.moodle_course_id > 0
-      AND m.moodle_course_id != {$courseId}
-      AND (m.type != 'assessment' OR m.type IS NULL)
-      AND LOWER(m.title) NOT LIKE '%assessment%'
-      AND LOWER(m.title) NOT LIKE '%quiz%'
-";
-$prereqRes = $conn->query($prereqQuery);
-$prereqRow = $prereqRes ? $prereqRes->fetch_assoc() : null;
-$totalReq = (int)($prereqRow['total_req'] ?? 10);
-$totalDone = (int)($prereqRow['total_done'] ?? 0);
+// Prioritize Pillar 1: onboard_employee_courses, with fallback to legacy onboard_module_progress
+$totalReq = 10;
+$totalDone = 0;
+
+$ecCheck = $conn->query("
+    SELECT COUNT(*) AS total_done 
+    FROM onboard_employee_courses 
+    WHERE user_id = {$userId} AND is_completed = 1
+");
+if ($ecCheck && ($ecRow = $ecCheck->fetch_assoc())) {
+    $totalDone = (int)($ecRow['total_done'] ?? 0);
+}
+
+// Fallback to legacy onboard_module_progress if no rows found in onboard_employee_courses
+if ($totalDone === 0) {
+    $prereqQuery = "
+        SELECT COUNT(*) AS total_req,
+               SUM(CASE WHEN IFNULL(p.is_completed, 0) = 1 THEN 1 ELSE 0 END) AS total_done
+        FROM onboard_modules m
+        LEFT JOIN onboard_module_progress p 
+               ON p.module_id = m.id AND p.user_id = {$userId}
+        WHERE m.is_active = 1
+          AND m.moodle_course_id > 0
+          AND m.moodle_course_id != {$courseId}
+          AND (m.type != 'assessment' OR m.type IS NULL)
+          AND LOWER(m.title) NOT LIKE '%assessment%'
+          AND LOWER(m.title) NOT LIKE '%quiz%'
+    ";
+    $prereqRes = $conn->query($prereqQuery);
+    $prereqRow = $prereqRes ? $prereqRes->fetch_assoc() : null;
+    $totalDone = (int)($prereqRow['total_done'] ?? 0);
+}
 
 $isAdmin = (
     in_array((string)$userId, ['26', '64'], true) ||

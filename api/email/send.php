@@ -185,8 +185,26 @@ if ($mRes && ($mRow = $mRes->fetch_assoc())) {
     if ($cnt > 0) $totalModules = $cnt;
 }
 
-// 4. Batch progress query
+// 4. Batch progress query (Prioritize Pillar 1: onboard_employee_courses)
 $dbProgressMap = [];
+$hasEc = false;
+$chkEc = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+if ($chkEc && $chkEc->num_rows > 0) {
+    $hasEc = true;
+    $ecRes = $conn->query("
+        SELECT user_id, COUNT(DISTINCT course_order) AS done_cnt
+        FROM onboard_employee_courses
+        WHERE is_completed = 1
+        GROUP BY user_id
+    ");
+    if ($ecRes) {
+        while ($ecRow = $ecRes->fetch_assoc()) {
+            $dbProgressMap[(int)$ecRow['user_id']] = (int)$ecRow['done_cnt'];
+        }
+    }
+}
+
+// Fallback to onboard_module_progress for any users not in onboard_employee_courses
 $pRes = $conn->query("
     SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
     FROM onboard_module_progress p
@@ -202,7 +220,10 @@ $pRes = $conn->query("
 ");
 if ($pRes) {
     while ($pRow = $pRes->fetch_assoc()) {
-        $dbProgressMap[(int)$pRow['user_id']] = (int)$pRow['done_cnt'];
+        $uid = (int)$pRow['user_id'];
+        if (!isset($dbProgressMap[$uid])) {
+            $dbProgressMap[$uid] = (int)$pRow['done_cnt'];
+        }
     }
 }
 

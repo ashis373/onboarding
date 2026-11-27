@@ -12,6 +12,9 @@ $NEED_PDO = false;
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../moodle/client.php';
 require_once __DIR__ . '/../moodle/sync_user.php';
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -795,22 +798,26 @@ $modules = [];
             p.score,
             p.highest_score,
             p.passing_score,
-            p.total_time,
+            COALESCE(ec.total_time, p.total_time) AS total_time,
             p.total_time_seconds,
             p.attempts,
             p.slides_viewed,
             p.total_slides,
-            p.is_completed,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE p.is_completed END AS is_completed,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE p.progress_percent END AS progress_percent,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed' ELSE p.status END AS status,
+            ec.is_completed AS ec_is_completed,
             p.last_synced_at
         FROM onboard_modules m
         LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
+        LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))
         WHERE m.is_active = 1
         ORDER BY m.id ASC
     ";
 
     $modStmt = $conn->prepare($modQuery);
     if ($modStmt) {
-        $modStmt->bind_param("i", $progLookupUid);
+        $modStmt->bind_param("ii", $progLookupUid, $progLookupUid);
         $modStmt->execute();
         $res = $modStmt->get_result();
         $idx = 1;
@@ -821,7 +828,7 @@ $modules = [];
             $rawScore = $r['score'] !== null ? (float)$r['score'] : null;
 
             $isFailed = ($statusStr === 'failed') || ($isAssessment && $rawScore !== null && $rawScore < $passScore && $statusStr !== 'not_started');
-            $isDone = !$isFailed && (!empty($r['is_completed']) || in_array($statusStr, ['completed', 'passed'], true)) && !in_array($statusStr, ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
+            $isDone = !$isFailed && (!empty($r['ec_is_completed']) || !empty($r['is_completed']) || in_array($statusStr, ['completed', 'passed'], true)) && !in_array($statusStr, ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
             $isInProgress = !$isDone && !$isFailed && ($statusStr === 'in_progress' || in_array($statusStr, ['incomplete', 'suspend', 'browsed'], true) || (int)($r['progress_percent'] ?? 0) > 0 || (int)($r['total_time_seconds'] ?? 0) > 0);
 
             if ($isDone) {

@@ -4,6 +4,9 @@ header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
 header("Pragma: no-cache");
 $NEED_PDO = false;
 require_once __DIR__ . '/../db.php';
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
@@ -52,24 +55,28 @@ $orderBy       = "ORDER BY " . ($hasRoadmapDay ? "m.roadmap_day ASC, " : "") . (
 $sqlModules = "SELECT m.id, m.title, m.type, m.duration_minutes, m.video_url, m.file_url, m.is_active,
                       $roadmapSelect
                       CASE 
+                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1
                         WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 0
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 1 
                         ELSE 0 
                       END AS is_completed,
                       CASE 
+                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed'
                         WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 'completed' 
                         ELSE COALESCE(p.status, 'not_started') 
                       END AS status,
                       CASE 
-                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN COALESCE(p.progress_percent, 0)
+                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100
+                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN COALESCE(ec.progress_percent, p.progress_percent, 0)
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 100 
-                        ELSE COALESCE(p.progress_percent, 0) 
+                        ELSE COALESCE(ec.progress_percent, p.progress_percent, 0) 
                       END AS progress_percent,
                       p.score AS score,
-                      COALESCE(p.total_time, '') AS total_time
+                      COALESCE(ec.total_time, p.total_time, '') AS total_time
                FROM onboard_modules m
                LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
+               LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))
                WHERE m.is_active = 1
                $orderBy";
 
@@ -82,7 +89,7 @@ $roadmapPhases = [
 ];
 
 if ($stmt = $conn->prepare($sqlModules)) {
-    $stmt->bind_param('i', $user_id);
+    $stmt->bind_param('ii', $user_id, $user_id);
     if ($stmt->execute()) {
         $res = $stmt->get_result();
         while ($row = $res->fetch_assoc()) {

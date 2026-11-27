@@ -25,6 +25,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 $NEED_PDO = false;
 require_once __DIR__ . '/../db.php';
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 $input = json_decode(file_get_contents('php://input'), true);
 if (!is_array($input)) {
@@ -290,6 +293,24 @@ if ($sessStmt) {
     $sessStmt->bind_param('iiiiss', $userId, $targetModId, $uniqueCount, $serverProgressPercent, $statusStr, $locStr);
     $sessStmt->execute();
     $sessStmt->close();
+}
+
+// Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
+if (function_exists('updateEmployeeCourseProgress') && $userId > 0) {
+    $targetCourseId = $courseId;
+    if ($targetCourseId <= 0 && $targetModId > 0) {
+        $cLookup = $conn->query("SELECT moodle_course_id FROM onboard_modules WHERE id = " . (int)$targetModId . " LIMIT 1");
+        if ($cLookup && $cRow = $cLookup->fetch_assoc()) {
+            $targetCourseId = (int)$cRow['moodle_course_id'];
+        }
+    }
+    if ($targetCourseId > 0) {
+        if ($alreadyCompleted) {
+            markEmployeeCourseCompleted($userId, $targetCourseId, $conn);
+        } else {
+            updateEmployeeCourseProgress($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
+        }
+    }
 }
 
 // Invalidate launch authorization immediately once course completes

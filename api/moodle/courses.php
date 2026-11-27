@@ -32,6 +32,9 @@ if (file_exists(__DIR__ . '/../deadline_helper.php')) {
 if (file_exists(__DIR__ . '/../certificate_helper.php')) {
     require_once __DIR__ . '/../certificate_helper.php';
 }
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -1950,6 +1953,22 @@ $stmt = $conn->prepare("UPDATE onboard_moodle_users SET last_synced_at = CURRENT
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $stmt->close();
+
+// Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
+if (function_exists('ensureEmployeeCoursesInitialized') && $user_id > 0) {
+    ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+    foreach ($enrichedCourses as $cEnr) {
+        $cMId = (int)($cEnr['id'] ?? 0);
+        if ($cMId === 3) continue; // Skip Assessment (Pillar 2)
+        $isDone = !empty($cEnr['completed']) || !empty($cEnr['is_completed']) || ($cEnr['status'] ?? '') === 'completed' || ((int)($cEnr['progress_percent'] ?? 0) === 100);
+        if ($isDone) {
+            markEmployeeCourseCompleted((int)$user_id, $cMId, $conn);
+        } else {
+            $cPct = (int)($cEnr['progress_percent'] ?? 0);
+            updateEmployeeCourseProgress((int)$user_id, $cMId, $cPct, null, null, null, $conn);
+        }
+    }
+}
 
 // 5. Optimize and prune payload: Remove massive SCORM suspend_data and raw internal Moodle structures
 // Drops response size by 90%+ without breaking any frontend workflows

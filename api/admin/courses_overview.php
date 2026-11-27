@@ -121,34 +121,51 @@ if ($mRes) {
         $mId = (int)$m['id'];
         $moodleCid = (int)$m['moodle_course_id'];
         
-        // Real progress statistics for this module
+        // Real progress statistics for this module (Pillar 1: onboard_employee_courses with fallback)
         $compCount = 0;
         $inProgCount = 0;
         $failedCount = 0;
         $avgScore = null;
         $totalTimeSeconds = 0;
-
-        $pSql = "SELECT status, is_completed, score, total_time_seconds 
-                 FROM onboard_module_progress 
-                 WHERE module_id = $mId";
-        $pRes = $conn->query($pSql);
         $scores = [];
-        if ($pRes) {
-            while ($p = $pRes->fetch_assoc()) {
-                $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
-                if ($isDone) {
-                    $compCount++;
-                } elseif ($p['status'] === 'failed') {
-                    $failedCount++;
-                } elseif ($p['status'] === 'in_progress' || in_array($p['status'], ['incomplete', 'suspend', 'browsed'], true)) {
-                    $inProgCount++;
-                }
 
-                if ($p['score'] !== null) {
-                    $scores[] = (float)$p['score'];
+        $hasEcRecords = false;
+        if ($moodleCid > 0) {
+            $ecRes = $conn->query("SELECT user_id, status, is_completed, progress_percent FROM onboard_employee_courses WHERE moodle_course_id = $moodleCid");
+            if ($ecRes && $ecRes->num_rows > 0) {
+                $hasEcRecords = true;
+                while ($ecRow = $ecRes->fetch_assoc()) {
+                    if ((int)$ecRow['is_completed'] === 1 || $ecRow['status'] === 'completed') {
+                        $compCount++;
+                    } elseif ($ecRow['status'] === 'in_progress' || (int)$ecRow['progress_percent'] > 0) {
+                        $inProgCount++;
+                    }
                 }
-                if (!empty($p['total_time_seconds'])) {
-                    $totalTimeSeconds += (int)$p['total_time_seconds'];
+            }
+        }
+
+        if (!$hasEcRecords) {
+            $pSql = "SELECT status, is_completed, score, total_time_seconds 
+                     FROM onboard_module_progress 
+                     WHERE module_id = $mId";
+            $pRes = $conn->query($pSql);
+            if ($pRes) {
+                while ($p = $pRes->fetch_assoc()) {
+                    $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
+                    if ($isDone) {
+                        $compCount++;
+                    } elseif ($p['status'] === 'failed') {
+                        $failedCount++;
+                    } elseif ($p['status'] === 'in_progress' || in_array($p['status'], ['incomplete', 'suspend', 'browsed'], true)) {
+                        $inProgCount++;
+                    }
+
+                    if ($p['score'] !== null) {
+                        $scores[] = (float)$p['score'];
+                    }
+                    if (!empty($p['total_time_seconds'])) {
+                        $totalTimeSeconds += (int)$p['total_time_seconds'];
+                    }
                 }
             }
         }

@@ -101,6 +101,37 @@ $moduleUserTime = [];          // [mId => [uId => max_time_seconds]]
 $moduleUserScores = [];        // [mId => [uId => score]]
 $allTimeSeconds = [];
 
+// Check onboard_employee_courses (Pillar 1)
+$usersWithEc = [];
+$chkEc = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+if ($chkEc && $chkEc->num_rows > 0) {
+    $ecSql = "
+        SELECT ec.user_id, ec.moodle_course_id, ec.status, ec.is_completed, ec.progress_percent, m.id as module_id
+        FROM onboard_employee_courses ec
+        JOIN onboard_modules m ON m.moodle_course_id = ec.moodle_course_id
+    ";
+    $ecRes = $conn->query($ecSql);
+    if ($ecRes) {
+        while ($ec = $ecRes->fetch_assoc()) {
+            $uId = (int)$ec['user_id'];
+            $mId = (int)$ec['module_id'];
+            if (!isset($employees[$uId]) || !$mId || !isset($modulesMap[$mId])) {
+                continue;
+            }
+            $usersWithEc[$uId] = true;
+            $isDone = ((int)$ec['is_completed'] === 1 || $ec['status'] === 'completed');
+            $isProg = !$isDone && ($ec['status'] === 'in_progress' || (float)($ec['progress_percent'] ?? 0) > 0);
+            if ($isDone) {
+                $completedUsersPerModule[$mId][$uId] = true;
+                unset($inProgUsersPerModule[$mId][$uId]);
+            } elseif ($isProg && empty($completedUsersPerModule[$mId][$uId])) {
+                $inProgUsersPerModule[$mId][$uId] = true;
+            }
+        }
+    }
+}
+
+// Fallback to onboard_module_progress for legacy users
 $progSql = "SELECT user_id, module_id, status, is_completed, score, total_time_seconds, progress_percent FROM onboard_module_progress";
 $pRes = $conn->query($progSql);
 
@@ -110,8 +141,8 @@ if ($pRes) {
         $rawMId = (int)$p['module_id'];
         $mId = isset($modulesMap[$rawMId]) ? $rawMId : ($cmidToIdMap[$rawMId] ?? null);
 
-        // Strictly count only enrolled onboarding employees and valid modules
-        if (!isset($employees[$uId]) || !$mId || !isset($modulesMap[$mId])) {
+        // Strictly count only enrolled onboarding employees and valid modules (skip if already aggregated from new table)
+        if (!isset($employees[$uId]) || !$mId || !isset($modulesMap[$mId]) || isset($usersWithEc[$uId])) {
             continue;
         }
 

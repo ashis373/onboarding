@@ -67,15 +67,20 @@ if ($mRes) {
     $totalModules = (int)($mRes->fetch_assoc()['cnt'] ?? 0);
 }
 
-// Fetch enrolled employees with their completed modules count
+// Fetch enrolled employees with their completed modules count (Pillar 1: onboard_employee_courses with fallback)
 $sql = "
     SELECT m.hexa_uid AS uid, 
            COALESCE(TRIM(CONCAT(u.firstname, ' ', u.lastname)), m.username, CONCAT('Employee #', m.hexa_uid)) AS full_name,
            u.firstname, u.lastname, u.personal_email, u.joiningdate,
-           COUNT(DISTINCT CASE WHEN (p.is_completed = 1 OR p.status = 'completed') AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN p.module_id END) as completed_count,
-           MAX(COALESCE(p.completed_at, p.last_synced_at, p.started_at)) as last_activity
+           COALESCE(
+               (SELECT COUNT(*) FROM onboard_employee_courses ec WHERE ec.user_id = m.hexa_uid AND (ec.is_completed = 1 OR ec.status = 'completed')),
+               COUNT(DISTINCT CASE WHEN (p.is_completed = 1 OR p.status = 'completed') AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN p.module_id END),
+               0
+           ) as completed_count,
+           MAX(COALESCE(ec_act.completed_at, ec_act.last_synced_at, p.completed_at, p.last_synced_at, p.started_at)) as last_activity
     FROM onboard_moodle_users m
     LEFT JOIN user u ON u.uid = m.hexa_uid
+    LEFT JOIN onboard_employee_courses ec_act ON ec_act.user_id = m.hexa_uid
     LEFT JOIN onboard_module_progress p ON p.user_id = m.hexa_uid
     GROUP BY m.hexa_uid
     ORDER BY m.id ASC

@@ -696,6 +696,16 @@ if ($moodleUserId) {
                     $modules[] = array_merge($modEntry, ['status' => $statusFinal]);
                     $courseModules[] = $modEntry;
 
+                    // Align Single Source of Truth Pillar 1 (onboard_employee_courses)
+                    if ($employeeHexaUid > 0 && $cId > 0 && $cId !== 3 && function_exists('updateEmployeeCourseProgress')) {
+                        if ($isDone) {
+                            markEmployeeCourseCompleted($employeeHexaUid, $cId, $conn);
+                        } else {
+                            $slViewed = $isDone ? $totSlides : $curSlide;
+                            updateEmployeeCourseProgress($employeeHexaUid, $cId, $progPercent, "Page {$slViewed}/{$totSlides}", null, $formattedDur, $conn);
+                        }
+                    }
+
                     // Align local database progress directly with authoritative live Moodle SCORM track status
                     if ($employeeHexaUid > 0 && !empty($scormId) && $isMoodleLiveOk) {
                         $dbStatus = ($statusFinal === 'ready') ? 'not_started' : $statusFinal;

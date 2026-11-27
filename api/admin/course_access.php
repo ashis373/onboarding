@@ -11,6 +11,9 @@ header("Pragma: no-cache");
 $NEED_PDO = false;
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../moodle/client.php';
+if (file_exists(__DIR__ . '/../course_helper.php')) {
+    require_once __DIR__ . '/../course_helper.php';
+}
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -360,17 +363,38 @@ $cmidScoMap = [
     5 => ['scoid' => 6,  'org' => 'Assessment_ORG'],
 ];
 
-// Fetch user's local progress records
+// Fetch user's local progress records (Pillar 1: onboard_employee_courses with fallback)
 $progressMap = [];
 $moodleUid = (int)($emp['moodle_user_id'] ?? 0);
-$pRes = $conn->query("
-    SELECT module_id, status, is_completed, progress_percent, score, attempts, total_time, completed_at, started_at
-    FROM onboard_module_progress
-    WHERE user_id = {$targetUid}
-");
-if ($pRes) {
-    while ($pRow = $pRes->fetch_assoc()) {
-        $progressMap[(int)$pRow['module_id']] = $pRow;
+
+$chkEc = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+if ($chkEc && $chkEc->num_rows > 0) {
+    $ecRes = $conn->query("
+        SELECT ec.moodle_course_id, ec.status, ec.is_completed, ec.progress_percent, ec.total_time, ec.completed_at, m.id as module_id
+        FROM onboard_employee_courses ec
+        LEFT JOIN onboard_modules m ON m.moodle_course_id = ec.moodle_course_id
+        WHERE ec.user_id = {$targetUid}
+    ");
+    if ($ecRes) {
+        while ($ecRow = $ecRes->fetch_assoc()) {
+            $mId = (int)($ecRow['module_id'] ?? 0);
+            if ($mId > 0) {
+                $progressMap[$mId] = $ecRow;
+            }
+        }
+    }
+}
+
+if (empty($progressMap)) {
+    $pRes = $conn->query("
+        SELECT module_id, status, is_completed, progress_percent, score, attempts, total_time, completed_at, started_at
+        FROM onboard_module_progress
+        WHERE user_id = {$targetUid}
+    ");
+    if ($pRes) {
+        while ($pRow = $pRes->fetch_assoc()) {
+            $progressMap[(int)$pRow['module_id']] = $pRow;
+        }
     }
 }
 
@@ -592,7 +616,16 @@ foreach ($orderedModules as $idx => $mod) {
             $calcPct = 0;
         }
 
-        // Synchronize local database table onboard_module_progress as authoritative cache
+        // Synchronize Single Source of Truth Pillar 1 (onboard_employee_courses)
+        if ($cId > 0 && function_exists('updateEmployeeCourseProgress')) {
+            if ($isDone) {
+                markEmployeeCourseCompleted($targetUid, $cId, $conn);
+            } else {
+                updateEmployeeCourseProgress($targetUid, $cId, $calcPct, "Page {$syncSlides}/{$totSlides}", null, $cleanTime, $conn);
+            }
+        }
+
+        // Synchronize local database table onboard_module_progress as legacy fallback
         $syncDoneVal = $isDone ? 1 : 0;
         $syncStatus = $isDone ? 'completed' : ($inProg ? 'in_progress' : 'not_started');
         $syncSlides = $isDone ? $totSlides : $curSlide;

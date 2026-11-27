@@ -140,6 +140,37 @@ if ($progUidsRes) {
 }
 
 // 4. Aggregate Module Progress per user
+// Check Single Source of Truth Pillar 1: onboard_employee_courses first
+$usersInNewTable = [];
+$chkEcTable = $conn->query("SHOW TABLES LIKE 'onboard_employee_courses'");
+if ($chkEcTable && $chkEcTable->num_rows > 0) {
+    $ecRes = $conn->query("
+        SELECT user_id, course_order, course_name, status, is_completed, progress_percent, last_synced_at, completed_at
+        FROM onboard_employee_courses
+    ");
+    if ($ecRes) {
+        while ($ec = $ecRes->fetch_assoc()) {
+            $uId = (int)$ec['user_id'];
+            if (!isset($employees[$uId])) continue;
+            $usersInNewTable[$uId] = true;
+            $isDone = ((int)$ec['is_completed'] === 1 || $ec['status'] === 'completed');
+            $isProg = !$isDone && ($ec['status'] === 'in_progress' || (int)$ec['progress_percent'] > 0);
+            if ($isDone) {
+                $employees[$uId]['completedCount']++;
+            } elseif ($isProg) {
+                $employees[$uId]['inProgressCount']++;
+            }
+            if (!empty($ec['last_synced_at'])) {
+                $actTime = strtotime($ec['last_synced_at']);
+                if (!$employees[$uId]['lastActivity'] || $actTime > strtotime($employees[$uId]['lastActivity'])) {
+                    $employees[$uId]['lastActivity'] = $ec['last_synced_at'];
+                }
+            }
+        }
+    }
+}
+
+// Fallback to onboard_module_progress for legacy employees not in onboard_employee_courses
 $progressSql = "
     SELECT p.user_id, p.module_id, p.status, p.is_completed, p.progress_percent, p.score, p.passing_score, p.attempts, p.last_synced_at, p.completed_at
     FROM onboard_module_progress p
@@ -150,7 +181,7 @@ if ($pRes) {
     while ($p = $pRes->fetch_assoc()) {
         $uId = (int)$p['user_id'];
         $mId = (int)$p['module_id'];
-        if (!isset($employees[$uId])) continue;
+        if (!isset($employees[$uId]) || isset($usersInNewTable[$uId])) continue;
 
         $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['in_progress', 'incomplete', 'suspend', 'browsed'], true);
         $isFail = ($p['status'] === 'failed' || ($p['score'] !== null && (float)$p['score'] < (float)($p['passing_score'] ?: 80) && (int)$p['attempts'] > 0));
@@ -352,9 +383,16 @@ if ($rAttRes) {
     }
 }
 
-// From Module Progress
+// From Module Progress & Employee Courses
 $recentProgSql = "
-    SELECT p.id, p.user_id, p.status, p.is_completed, p.progress_percent, p.score, p.total_time,
+    SELECT 'ec' AS src, ec.id, ec.user_id, ec.status, ec.is_completed, ec.progress_percent, 100 AS score, ec.total_time,
+           COALESCE(ec.completed_at, ec.last_synced_at) as event_time,
+           ec.course_name as module_title, u.firstname, u.lastname, u.profile_img
+    FROM onboard_employee_courses ec
+    LEFT JOIN user u ON u.uid = ec.user_id
+    WHERE ec.status != 'not_started' AND (ec.progress_percent > 0 OR ec.is_completed = 1)
+    UNION
+    SELECT 'p' AS src, p.id, p.user_id, p.status, p.is_completed, p.progress_percent, p.score, p.total_time,
            COALESCE(p.completed_at, p.last_synced_at, p.started_at) as event_time,
            m.title as module_title, u.firstname, u.lastname, u.profile_img
     FROM onboard_module_progress p

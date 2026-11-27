@@ -73,7 +73,7 @@ $sql = "
            COALESCE(TRIM(CONCAT(u.firstname, ' ', u.lastname)), m.username, CONCAT('Employee #', m.hexa_uid)) AS full_name,
            u.firstname, u.lastname, u.personal_email, u.joiningdate,
            COALESCE(
-               (SELECT COUNT(*) FROM onboard_employee_courses ec WHERE ec.user_id = m.hexa_uid AND (ec.is_completed = 1 OR ec.status = 'completed')),
+               NULLIF((SELECT COUNT(*) FROM onboard_employee_courses ec WHERE ec.user_id = m.hexa_uid AND (ec.is_completed = 1 OR ec.status = 'completed')), 0),
                COUNT(DISTINCT CASE WHEN (p.is_completed = 1 OR p.status = 'completed') AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed') THEN p.module_id END),
                0
            ) as completed_count,

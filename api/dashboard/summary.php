@@ -60,22 +60,22 @@ $orderBy       = "ORDER BY " . ($hasRoadmapDay ? "m.roadmap_day ASC, " : "") . (
 $sqlModules = "SELECT m.id, m.title, m.type, m.duration_minutes, m.video_url, m.file_url, m.is_active,
                       $roadmapSelect
                       CASE 
-                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1
+                        WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END)
                         WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 0
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 1 
                         ELSE 0 
                       END AS is_completed,
                       CASE 
-                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed'
+                        WHEN ec.id IS NOT NULL THEN ec.status
                         WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 'completed' 
                         ELSE COALESCE(p.status, 'not_started') 
                       END AS status,
                       CASE 
-                        WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100
-                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN COALESCE(ec.progress_percent, p.progress_percent, 0)
+                        WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE ec.progress_percent END)
+                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN COALESCE(p.progress_percent, 0)
                         WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 100 
-                        ELSE COALESCE(ec.progress_percent, p.progress_percent, 0) 
+                        ELSE COALESCE(p.progress_percent, 0)
                       END AS progress_percent,
                       p.score AS score,
                       COALESCE(ec.total_time, p.total_time, '') AS total_time

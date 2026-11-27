@@ -219,13 +219,13 @@ if (!function_exists('getEmployeeCoursesWithLockStatus')) {
     }
 }
 
-if (!function_exists('markEmployeeCourseCompleted')) {
+if (!function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
     /**
-     * Marks a course completed for an employee. Single source of truth.
-     * Automatically sets is_completed = 1, status = 'completed', progress_percent = 100, completed_at = NOW()
+     * Marks a course completed for an employee strictly by moodle_course_id.
+     * Guaranteed single-row update; prevents ID collision with course_order (Finding C-1).
      */
-    function markEmployeeCourseCompleted(int $userId, int $moodleCourseIdOrOrder, mysqli $conn): bool {
-        if ($userId <= 0) return false;
+    function markEmployeeCourseCompletedByMoodleCourseId(int $userId, int $moodleCourseId, mysqli $conn): bool {
+        if ($userId <= 0 || $moodleCourseId <= 0) return false;
         ensureEmployeeCoursesInitialized($userId, $conn);
 
         $stmt = $conn->prepare("
@@ -235,12 +235,12 @@ if (!function_exists('markEmployeeCourseCompleted')) {
                 `progress_percent` = 100,
                 `completed_at` = COALESCE(`completed_at`, NOW()),
                 `last_synced_at` = NOW()
-            WHERE `user_id` = ? AND (`course_order` = ? OR `moodle_course_id` = ?)
+            WHERE `user_id` = ? AND `moodle_course_id` = ?
         ");
 
         if (!$stmt) return false;
 
-        $stmt->bind_param("iii", $userId, $moodleCourseIdOrOrder, $moodleCourseIdOrOrder);
+        $stmt->bind_param("ii", $userId, $moodleCourseId);
         $res = $stmt->execute();
         $stmt->close();
 
@@ -249,21 +249,64 @@ if (!function_exists('markEmployeeCourseCompleted')) {
     }
 }
 
-if (!function_exists('updateEmployeeCourseProgress')) {
+if (!function_exists('markEmployeeCourseCompletedByOrder')) {
     /**
-     * Updates slide progress and bookmarks.
-     * CRITICAL RULE: If course is already marked is_completed = 1, it will NEVER be downgraded.
+     * Marks a course completed for an employee strictly by course_order (1 to 10).
+     * Guaranteed single-row update; prevents ID collision with moodle_course_id (Finding C-1).
      */
-    function updateEmployeeCourseProgress(
-        int $userId, 
-        int $moodleCourseIdOrOrder, 
-        int $progressPercent, 
-        ?string $slideLocation, 
-        ?string $suspendData, 
-        ?string $totalTime, 
+    function markEmployeeCourseCompletedByOrder(int $userId, int $courseOrder, mysqli $conn): bool {
+        if ($userId <= 0 || $courseOrder <= 0) return false;
+        ensureEmployeeCoursesInitialized($userId, $conn);
+
+        $stmt = $conn->prepare("
+            UPDATE `onboard_employee_courses`
+            SET `is_completed` = 1,
+                `status` = 'completed',
+                `progress_percent` = 100,
+                `completed_at` = COALESCE(`completed_at`, NOW()),
+                `last_synced_at` = NOW()
+            WHERE `user_id` = ? AND `course_order` = ?
+        ");
+
+        if (!$stmt) return false;
+
+        $stmt->bind_param("ii", $userId, $courseOrder);
+        $res = $stmt->execute();
+        $stmt->close();
+
+        purgeEmployeeCourseCache($userId);
+        return $res;
+    }
+}
+
+if (!function_exists('markEmployeeCourseCompleted')) {
+    /**
+     * Marks a course completed for an employee. Single source of truth.
+     * Defaults to moodle_course_id. Strictly single predicate; never uses OR.
+     */
+    function markEmployeeCourseCompleted(int $userId, int $id, mysqli $conn, string $idType = 'moodle_course_id'): bool {
+        if ($idType === 'order') {
+            return markEmployeeCourseCompletedByOrder($userId, $id, $conn);
+        }
+        return markEmployeeCourseCompletedByMoodleCourseId($userId, $id, $conn);
+    }
+}
+
+if (!function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+    /**
+     * Updates slide progress and bookmarks strictly by moodle_course_id.
+     * Guaranteed single-row update. Capped at 99% if not already completed.
+     */
+    function updateEmployeeCourseProgressByMoodleCourseId(
+        int $userId,
+        int $moodleCourseId,
+        int $progressPercent,
+        ?string $slideLocation,
+        ?string $suspendData,
+        ?string $totalTime,
         mysqli $conn
     ): bool {
-        if ($userId <= 0) return false;
+        if ($userId <= 0 || $moodleCourseId <= 0) return false;
         ensureEmployeeCoursesInitialized($userId, $conn);
 
         // Cap in-progress progress to 99% if not completing
@@ -277,17 +320,82 @@ if (!function_exists('updateEmployeeCourseProgress')) {
                 `suspend_data` = COALESCE(?, `suspend_data`),
                 `total_time` = COALESCE(?, `total_time`),
                 `last_synced_at` = NOW()
-            WHERE `user_id` = ? AND (`course_order` = ? OR `moodle_course_id` = ?)
+            WHERE `user_id` = ? AND `moodle_course_id` = ?
         ");
 
         if (!$stmt) return false;
 
-        $stmt->bind_param("isssiii", $safeProgress, $slideLocation, $suspendData, $totalTime, $userId, $moodleCourseIdOrOrder, $moodleCourseIdOrOrder);
+        $stmt->bind_param("isssii", $safeProgress, $slideLocation, $suspendData, $totalTime, $userId, $moodleCourseId);
         $res = $stmt->execute();
         $stmt->close();
 
         purgeEmployeeCourseCache($userId);
         return $res;
+    }
+}
+
+if (!function_exists('updateEmployeeCourseProgressByOrder')) {
+    /**
+     * Updates slide progress and bookmarks strictly by course_order.
+     * Guaranteed single-row update. Capped at 99% if not already completed.
+     */
+    function updateEmployeeCourseProgressByOrder(
+        int $userId,
+        int $courseOrder,
+        int $progressPercent,
+        ?string $slideLocation,
+        ?string $suspendData,
+        ?string $totalTime,
+        mysqli $conn
+    ): bool {
+        if ($userId <= 0 || $courseOrder <= 0) return false;
+        ensureEmployeeCoursesInitialized($userId, $conn);
+
+        // Cap in-progress progress to 99% if not completing
+        $safeProgress = min(99, max(0, $progressPercent));
+
+        $stmt = $conn->prepare("
+            UPDATE `onboard_employee_courses`
+            SET `status` = IF(`is_completed` = 1, 'completed', 'in_progress'),
+                `progress_percent` = IF(`is_completed` = 1, 100, GREATEST(`progress_percent`, ?)),
+                `lesson_location` = COALESCE(?, `lesson_location`),
+                `suspend_data` = COALESCE(?, `suspend_data`),
+                `total_time` = COALESCE(?, `total_time`),
+                `last_synced_at` = NOW()
+            WHERE `user_id` = ? AND `course_order` = ?
+        ");
+
+        if (!$stmt) return false;
+
+        $stmt->bind_param("isssii", $safeProgress, $slideLocation, $suspendData, $totalTime, $userId, $courseOrder);
+        $res = $stmt->execute();
+        $stmt->close();
+
+        purgeEmployeeCourseCache($userId);
+        return $res;
+    }
+}
+
+if (!function_exists('updateEmployeeCourseProgress')) {
+    /**
+     * Updates slide progress and bookmarks.
+     * Defaults to moodle_course_id. Strictly single predicate; never uses OR.
+     * CRITICAL RULE: If course is already marked is_completed = 1, it will NEVER be downgraded.
+     */
+    function updateEmployeeCourseProgress(
+        int $userId,
+        int $id,
+        int $progressPercent,
+        ?string $slideLocation,
+        ?string $suspendData,
+        ?string $totalTime,
+        mysqli $conn,
+        string $idType = 'moodle_course_id'
+    ): bool {
+        if ($idType === 'order') {
+            return updateEmployeeCourseProgressByOrder($userId, $id, $progressPercent, $slideLocation, $suspendData, $totalTime, $conn);
+        }
+        return updateEmployeeCourseProgressByMoodleCourseId($userId, $id, $progressPercent, $slideLocation, $suspendData, $totalTime, $conn);
     }
 }
 

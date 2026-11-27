@@ -502,6 +502,19 @@ if (!$isAdmin && !empty($deadlineStatus['is_deadline_locked']) && empty($deadlin
     die("Access denied: Your onboarding deadline expired on " . htmlspecialchars($deadlineStatus['effective_deadline_fmt'] ?? 'the cutoff date') . ". Course launch is locked. Please contact your manager or HR for an extension.");
 }
 
+// Server-side gating for Induction Assessment (Finding C-2):
+// The Induction Assessment (Moodle course 3, CMID 4, SCOID 32) is Pillar 2.
+// It can ONLY be launched after all 10 courses in Pillar 1 are completed.
+$isTargetAssessment = ($courseid === 3 || $cmid === 4 || $targetModuleId === 6 || (!empty($passedTitle) && stripos($passedTitle, 'assess') !== false));
+if ($isTargetAssessment && !$isAdmin) {
+    $unlocked = function_exists('isEmployeeAssessmentUnlocked') && isEmployeeAssessmentUnlocked((int)$user_id, $conn);
+    if (!$unlocked) {
+        $completedCount = function_exists('getEmployeeCompletedCoursesCount') ? getEmployeeCompletedCoursesCount((int)$user_id, $conn) : 0;
+        http_response_code(403);
+        die("Access denied: You must complete all 10 onboarding courses before attempting the Induction Assessment. (Currently completed: {$completedCount}/10)");
+    }
+}
+
 if ($seqLocking && $cmid) {
     // Fetch active learning modules in order of sort_order ASC, id ASC
     $hasSortCol = false;
@@ -644,18 +657,6 @@ if ($seqLocking && $cmid) {
                 $dlIsDone = ((int)$ecR['is_completed'] === 1 || $ecR['status'] === 'completed');
             }
         }
-        if (!$dlIsDone) {
-            $chkDoneLocal = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
-            if ($chkDoneLocal) {
-                $chkDoneLocal->bind_param("ii", $user_id, $currModIdForCheck);
-                $chkDoneLocal->execute();
-                $dlRes = $chkDoneLocal->get_result()->fetch_assoc();
-                $chkDoneLocal->close();
-                if ($dlRes && ((int)$dlRes['is_completed'] === 1 || strtolower((string)$dlRes['status']) === 'completed' || (int)($dlRes['progress_percent'] ?? 0) === 100)) {
-                    $dlIsDone = true;
-                }
-            }
-        }
         if ($dlIsDone) {
             unset($_SESSION[$authCacheKey]);
             $cachedAuth = null;
@@ -694,18 +695,6 @@ if ($seqLocking && $cmid) {
                     $localIsDone = ((int)$ecRow['is_completed'] === 1 || $ecRow['status'] === 'completed');
                 }
             }
-            if (!$localIsDone) {
-                $chkCurrProg = $conn->prepare("SELECT is_completed, status, progress_percent FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
-                if ($chkCurrProg) {
-                    $chkCurrProg->bind_param("ii", $user_id, $currModId);
-                    $chkCurrProg->execute();
-                    $currRes = $chkCurrProg->get_result()->fetch_assoc();
-                    $chkCurrProg->close();
-                    if ($currRes && ((int)$currRes['is_completed'] === 1 || strtolower((string)$currRes['status']) === 'completed' || (int)($currRes['progress_percent'] ?? 0) === 100)) {
-                        $localIsDone = true;
-                    }
-                }
-            }
 
             // Authoritative Moodle verification
             $moodleVerif = verifyMoodleActivityCompletion($currCourseId, $currCmid, $currScoId, $moodleUid, $conn);
@@ -714,7 +703,9 @@ if ($seqLocking && $cmid) {
             if ($moodleVerif['verified']) {
                 if ($moodleVerif['is_completed']) {
                     $isCourseDone = true;
-                    if ($currCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
+                    if ($currCourseId > 0 && function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                        markEmployeeCourseCompletedByMoodleCourseId((int)$user_id, (int)$currCourseId, $conn);
+                    } elseif ($currCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
                         markEmployeeCourseCompleted((int)$user_id, (int)$currCourseId, $conn);
                     }
                 } else {
@@ -785,29 +776,12 @@ if ($seqLocking && $cmid) {
             }
             $prevTitle = $prevMod['title'];
 
-            // 1. Database Verification: Check onboard_employee_courses
+            // 1. Database Verification: Check onboard_employee_courses (Single Source of Truth)
             $isPrevDone = false;
             if ($prevCourseId > 0) {
                 $chkPrevEc = $conn->query("SELECT is_completed, status FROM onboard_employee_courses WHERE user_id = {$user_id} AND moodle_course_id = {$prevCourseId} LIMIT 1");
                 if ($chkPrevEc && $pEcRow = $chkPrevEc->fetch_assoc()) {
                     if ((int)$pEcRow['is_completed'] === 1 || $pEcRow['status'] === 'completed') {
-                        $isPrevDone = true;
-                    }
-                }
-            }
-            if (!$isPrevDone) {
-                $chkProg = $conn->prepare("
-                    SELECT p.is_completed, p.status, p.progress_percent
-                    FROM onboard_module_progress p
-                    WHERE p.user_id = ? AND p.module_id = ?
-                    LIMIT 1
-                ");
-                if ($chkProg) {
-                    $chkProg->bind_param("ii", $user_id, $prevModId);
-                    $chkProg->execute();
-                    $pRes = $chkProg->get_result()->fetch_assoc();
-                    $chkProg->close();
-                    if ($pRes && ((int)$pRes['is_completed'] === 1 || in_array(strtolower((string)$pRes['status']), ['completed', 'passed'], true))) {
                         $isPrevDone = true;
                     }
                 }
@@ -824,7 +798,9 @@ if ($seqLocking && $cmid) {
                 }
                 if ($prevMoodleVerif['verified'] && $prevMoodleVerif['is_completed']) {
                     $isPrevDone = true;
-                    if ($prevCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
+                    if ($prevCourseId > 0 && function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                        markEmployeeCourseCompletedByMoodleCourseId((int)$user_id, (int)$prevCourseId, $conn);
+                    } elseif ($prevCourseId > 0 && function_exists('markEmployeeCourseCompleted')) {
                         markEmployeeCourseCompleted((int)$user_id, (int)$prevCourseId, $conn);
                     }
                 } elseif (!$prevMoodleVerif['verified'] && !empty($prevMoodleVerif['error'])) {

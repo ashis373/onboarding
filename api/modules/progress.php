@@ -24,7 +24,11 @@ if ($modStmt) {
     if ($mRow = $modRes->fetch_assoc()) {
         $mcid = (int)$mRow['moodle_course_id'];
         if ($mcid > 0 && $progress_pct !== null) {
-            updateEmployeeCourseProgress($user_id, $mcid, $progress_pct, '', '', '', $conn);
+            if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                updateEmployeeCourseProgressByMoodleCourseId($user_id, $mcid, $progress_pct, '', '', '', $conn);
+            } else {
+                updateEmployeeCourseProgress($user_id, $mcid, $progress_pct, '', '', '', $conn);
+            }
         }
     }
     $modStmt->close();

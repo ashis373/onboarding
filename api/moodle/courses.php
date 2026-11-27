@@ -1302,9 +1302,17 @@ foreach ($coursesResponse as $courseIdx => $course) {
                     if ($user_id > 0 && $cId > 0 && ($progPercent > 0 || $isDone)) {
                         $locStr = "Page {$curSlide}/{$totalSlideCount}";
                         if ($isDone) {
-                            markEmployeeCourseCompleted((int)$user_id, (int)$cId, $conn);
+                            if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                                markEmployeeCourseCompletedByMoodleCourseId((int)$user_id, (int)$cId, $conn);
+                            } else {
+                                markEmployeeCourseCompleted((int)$user_id, (int)$cId, $conn);
+                            }
                         } else {
-                            updateEmployeeCourseProgress((int)$user_id, (int)$cId, (int)$progPercent, $locStr, null, null, $conn);
+                            if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                                updateEmployeeCourseProgressByMoodleCourseId((int)$user_id, (int)$cId, (int)$progPercent, $locStr, null, null, $conn);
+                            } else {
+                                updateEmployeeCourseProgress((int)$user_id, (int)$cId, (int)$progPercent, $locStr, null, null, $conn);
+                            }
                         }
                     }
                 }
@@ -1872,10 +1880,18 @@ if (function_exists('ensureEmployeeCoursesInitialized') && $user_id > 0) {
         if ($cMId === 3) continue; // Skip Assessment (Pillar 2)
         $isDone = !empty($cEnr['completed']) || !empty($cEnr['is_completed']) || ($cEnr['status'] ?? '') === 'completed' || ((int)($cEnr['progress_percent'] ?? 0) === 100);
         if ($isDone) {
-            markEmployeeCourseCompleted((int)$user_id, $cMId, $conn);
+            if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                markEmployeeCourseCompletedByMoodleCourseId((int)$user_id, $cMId, $conn);
+            } else {
+                markEmployeeCourseCompleted((int)$user_id, $cMId, $conn);
+            }
         } else {
             $cPct = (int)($cEnr['progress_percent'] ?? 0);
-            updateEmployeeCourseProgress((int)$user_id, $cMId, $cPct, null, null, null, $conn);
+            if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                updateEmployeeCourseProgressByMoodleCourseId((int)$user_id, $cMId, $cPct, null, null, null, $conn);
+            } else {
+                updateEmployeeCourseProgress((int)$user_id, $cMId, $cPct, null, null, null, $conn);
+            }
         }
     }
 }

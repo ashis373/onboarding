@@ -617,11 +617,19 @@ foreach ($orderedModules as $idx => $mod) {
         }
 
         // Synchronize Single Source of Truth Pillar 1 (onboard_employee_courses)
-        if ($cId > 0 && function_exists('updateEmployeeCourseProgress')) {
+        if ($cId > 0) {
             if ($isDone) {
-                markEmployeeCourseCompleted($targetUid, $cId, $conn);
+                if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                    markEmployeeCourseCompletedByMoodleCourseId($targetUid, $cId, $conn);
+                } elseif (function_exists('markEmployeeCourseCompleted')) {
+                    markEmployeeCourseCompleted($targetUid, $cId, $conn);
+                }
             } else {
-                updateEmployeeCourseProgress($targetUid, $cId, $calcPct, "Page {$syncSlides}/{$totSlides}", null, $cleanTime, $conn);
+                if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                    updateEmployeeCourseProgressByMoodleCourseId($targetUid, $cId, $calcPct, "Page {$syncSlides}/{$totSlides}", null, $cleanTime, $conn);
+                } elseif (function_exists('updateEmployeeCourseProgress')) {
+                    updateEmployeeCourseProgress($targetUid, $cId, $calcPct, "Page {$syncSlides}/{$totSlides}", null, $cleanTime, $conn);
+                }
             }
         }
 

@@ -7,15 +7,28 @@
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-cache, no-store, must-revalidate, max-age=0');
-// Enable CORS for Storyline player hosted on Moodle LMS
+// Enable CORS strictly for trusted Hexalearn and Moodle LMS domains (Finding C-3)
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$allowedPatterns = [
+    '/^https:\/\/[a-z0-9\-\.]*hexalearn\.(com|co\.in)(:\d+)?$/i',
+    '/^https?:\/\/localhost(:\d+)?$/i',
+    '/^https?:\/\/127\.0\.0\.1(:\d+)?$/i',
+];
+$originAllowed = false;
 if (!empty($origin)) {
+    foreach ($allowedPatterns as $pattern) {
+        if (preg_match($pattern, $origin)) {
+            $originAllowed = true;
+            break;
+        }
+    }
+}
+
+if ($originAllowed) {
     header("Access-Control-Allow-Origin: $origin");
     header("Access-Control-Allow-Credentials: true");
     header("Access-Control-Allow-Methods: POST, OPTIONS");
     header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With");
-} else {
-    header("Access-Control-Allow-Origin: *");
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -198,8 +211,10 @@ if ($alreadyCompleted) {
 // Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
 // CRITICAL RULE: track_slide strictly tracks slide bookmarks and progress (capped at 99%).
 // Official course completion is NEVER declared here — only Moodle LMS confirms completion.
-if (function_exists('updateEmployeeCourseProgress') && $userId > 0 && $targetCourseId > 0) {
-    if (!$alreadyCompleted) {
+if ($userId > 0 && $targetCourseId > 0 && !$alreadyCompleted) {
+    if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+        updateEmployeeCourseProgressByMoodleCourseId($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
+    } elseif (function_exists('updateEmployeeCourseProgress')) {
         updateEmployeeCourseProgress($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
     }
 }

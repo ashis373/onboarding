@@ -697,12 +697,20 @@ if ($moodleUserId) {
                     $courseModules[] = $modEntry;
 
                     // Align Single Source of Truth Pillar 1 (onboard_employee_courses)
-                    if ($employeeHexaUid > 0 && $cId > 0 && $cId !== 3 && function_exists('updateEmployeeCourseProgress')) {
+                    if ($employeeHexaUid > 0 && $cId > 0 && $cId !== 3) {
                         if ($isDone) {
-                            markEmployeeCourseCompleted($employeeHexaUid, $cId, $conn);
+                            if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                                markEmployeeCourseCompletedByMoodleCourseId($employeeHexaUid, $cId, $conn);
+                            } elseif (function_exists('markEmployeeCourseCompleted')) {
+                                markEmployeeCourseCompleted($employeeHexaUid, $cId, $conn);
+                            }
                         } else {
                             $slViewed = $isDone ? $totSlides : $curSlide;
-                            updateEmployeeCourseProgress($employeeHexaUid, $cId, $progPercent, "Page {$slViewed}/{$totSlides}", null, $formattedDur, $conn);
+                            if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                                updateEmployeeCourseProgressByMoodleCourseId($employeeHexaUid, $cId, $progPercent, "Page {$slViewed}/{$totSlides}", null, $formattedDur, $conn);
+                            } elseif (function_exists('updateEmployeeCourseProgress')) {
+                                updateEmployeeCourseProgress($employeeHexaUid, $cId, $progPercent, "Page {$slViewed}/{$totSlides}", null, $formattedDur, $conn);
+                            }
                         }
                     }
 

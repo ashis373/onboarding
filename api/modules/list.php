@@ -31,13 +31,13 @@ $sql = "SELECT m.id, m.title, m.type, m.description, m.duration_minutes, m.video
                $prereqSelect
                $slidesSelect
                CASE 
-                 WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1
+                 WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END)
                  ELSE IFNULL(p.is_completed, 0)
                END AS is_completed,
                CASE 
-                 WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed'
-                 WHEN ec.status = 'in_progress' OR p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
-                 ELSE COALESCE(ec.status, p.status, 'not_started')
+                 WHEN ec.id IS NOT NULL THEN ec.status
+                 WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
+                 ELSE COALESCE(p.status, 'not_started')
                END AS status,
                p.started_at, p.last_viewed_at, 
                COALESCE(ec.progress_percent, p.progress_pct, 0) AS progress_pct, 

@@ -436,9 +436,17 @@ function persistMoodleTrackingToLocalSql($conn, $userId, $enrichedCourses) {
             $cCourseId = (int)($course['id'] ?? 0);
             if ($cCourseId > 0 && $cCourseId !== 3 && $userId > 0) {
                 if ($isCompleted) {
-                    markEmployeeCourseCompleted((int)$userId, $cCourseId, $conn);
+                    if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
+                        markEmployeeCourseCompletedByMoodleCourseId((int)$userId, $cCourseId, $conn);
+                    } else {
+                        markEmployeeCourseCompleted((int)$userId, $cCourseId, $conn);
+                    }
                 } else {
-                    updateEmployeeCourseProgress((int)$userId, $cCourseId, (int)$progressPercent, $locStr, $suspendData, $totalTimeStr, $conn);
+                    if (function_exists('updateEmployeeCourseProgressByMoodleCourseId')) {
+                        updateEmployeeCourseProgressByMoodleCourseId((int)$userId, $cCourseId, (int)$progressPercent, $locStr, $suspendData, $totalTimeStr, $conn);
+                    } else {
+                        updateEmployeeCourseProgress((int)$userId, $cCourseId, (int)$progressPercent, $locStr, $suspendData, $totalTimeStr, $conn);
+                    }
                 }
             }
 

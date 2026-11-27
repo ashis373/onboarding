@@ -158,128 +158,41 @@ if ($progressPercent === null && $currentSlide > 0 && $totalSlides > 0) {
     $progressPercent = min(95, max(5, (int)round(($currentSlide / $totalSlides) * 100)));
 }
 $progressPercent = $progressPercent !== null ? min(99, max(0, (int)$progressPercent)) : 0;
-$isCompleted = 0;
+$effTotalSlides = $totalSlides > 0 ? $totalSlides : 10;
 
-// Ensure visited_slides column exists in onboard_module_progress
-static $hasVisitedCol = null;
-if ($hasVisitedCol === null) {
-    $hasVisitedCol = false;
-    $chkCol = $conn->query("SHOW COLUMNS FROM onboard_module_progress LIKE 'visited_slides'");
-    if ($chkCol && $chkCol->num_rows > 0) {
-        $hasVisitedCol = true;
-    } else {
-        $conn->query("ALTER TABLE onboard_module_progress ADD COLUMN visited_slides TEXT DEFAULT NULL AFTER total_slides");
-        $hasVisitedCol = true;
+// Resolve target Moodle course ID
+$targetCourseId = $courseId;
+if ($targetCourseId <= 0 && $targetModId > 0) {
+    $cLookup = $conn->query("SELECT moodle_course_id FROM onboard_modules WHERE id = " . (int)$targetModId . " LIMIT 1");
+    if ($cLookup && $cRow = $cLookup->fetch_assoc()) {
+        $targetCourseId = (int)$cRow['moodle_course_id'];
     }
 }
 
-// Update or insert into onboard_module_progress
-$checkProg = $conn->prepare("SELECT id, progress_percent, slides_viewed, total_slides, visited_slides, is_completed FROM onboard_module_progress WHERE user_id = ? AND module_id = ? LIMIT 1");
-$existing = null;
-if ($checkProg) {
-    $checkProg->bind_param('ii', $userId, $targetModId);
-    $checkProg->execute();
-    $existing = $checkProg->get_result()->fetch_assoc();
-    $checkProg->close();
-}
-
-// 1. Parse persistent list of unique slides visited from MySQL (Persistent across devices & sessions)
-$visitedList = [];
-if (!empty($existing['visited_slides'])) {
-    $parts = explode(',', (string)$existing['visited_slides']);
-    foreach ($parts as $p) {
-        $pVal = (int)trim($p);
-        if ($pVal > 0 && !in_array($pVal, $visitedList, true)) {
-            $visitedList[] = $pVal;
-        }
+// Check completion authority from Single Source of Truth: onboard_employee_courses
+$alreadyCompleted = false;
+if ($targetCourseId > 0 && $userId > 0) {
+    $chk = $conn->query("SELECT is_completed, status FROM onboard_employee_courses WHERE user_id = {$userId} AND moodle_course_id = {$targetCourseId} LIMIT 1");
+    if ($chk && $row = $chk->fetch_assoc()) {
+        $alreadyCompleted = ((int)$row['is_completed'] === 1 || $row['status'] === 'completed');
     }
 }
-
-// 2. Add current slide to persistent visited set
-if ($currentSlide > 0 && !in_array($currentSlide, $visitedList, true)) {
-    $visitedList[] = $currentSlide;
-}
-sort($visitedList);
-$visitedSlidesStr = implode(',', $visitedList);
-$uniqueCount = count($visitedList);
-
-// 3. Resolve authoritative total_slides
-$effTotalSlides = $totalSlides > 0 ? $totalSlides : (!empty($existing['total_slides']) ? (int)$existing['total_slides'] : 10);
-
-// 4. Server-Side Progress Calculation (Zero Client Trust)
-// CRITICAL RULE: Slide viewing alone tracks engagement but NEVER grants completion or 100%.
-// Moodle LMS course/SCORM completion is the primary completion authority.
-$alreadyCompleted = !empty($existing['is_completed']) && (int)$existing['is_completed'] === 1;
 
 if ($alreadyCompleted) {
-    // Preserve Moodle-verified completion
     $serverProgressPercent = 100;
     $isCompleted = 1;
     $statusStr = 'completed';
-    $uniqueCount = $effTotalSlides;
-    $currentSlide = $effTotalSlides;
-    $visitedList = range(1, $effTotalSlides);
-    $visitedSlidesStr = implode(',', $visitedList);
     $locStr = "Page {$effTotalSlides}/{$effTotalSlides}";
+    $uniqueCount = $effTotalSlides;
+    $visitedList = range(1, $effTotalSlides);
 } else {
-    // In-progress engagement only: cap at 99% and never set is_completed = 1 from slide pings
-    $slideRatio = ($effTotalSlides > 0) ? (int)round(($uniqueCount / $effTotalSlides) * 100) : 0;
+    $slideRatio = ($effTotalSlides > 0) ? (int)round(($currentSlide / $effTotalSlides) * 100) : 0;
     $serverProgressPercent = min(99, max(0, $slideRatio));
     $isCompleted = 0;
     $statusStr = $serverProgressPercent > 0 ? 'in_progress' : 'not_started';
     $locStr = "Page {$currentSlide}/{$effTotalSlides}";
-}
-
-if ($existing) {
-    $updProg = $conn->prepare("
-        UPDATE onboard_module_progress 
-        SET slides_viewed = ?, 
-            total_slides = ?, 
-            visited_slides = ?,
-            lesson_location = ?,
-            progress_percent = ?, 
-            is_completed = ?,
-            status = ?,
-            last_synced_at = NOW()
-        WHERE user_id = ? AND module_id = ?
-    ");
-    if ($updProg) {
-        $updProg->bind_param('iissiisii', 
-            $uniqueCount, 
-            $effTotalSlides, 
-            $visitedSlidesStr, 
-            $locStr, 
-            $serverProgressPercent, 
-            $isCompleted, 
-            $statusStr, 
-            $userId, 
-            $targetModId
-        );
-        $updProg->execute();
-        $updProg->close();
-    }
-} else {
-    $insProg = $conn->prepare("
-        INSERT INTO onboard_module_progress 
-            (user_id, module_id, status, progress_percent, slides_viewed, total_slides, visited_slides, lesson_location, is_completed, last_synced_at)
-        VALUES 
-            (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-    ");
-    if ($insProg) {
-        $insProg->bind_param('iisiissii', 
-            $userId, 
-            $targetModId, 
-            $statusStr, 
-            $serverProgressPercent, 
-            $uniqueCount, 
-            $effTotalSlides, 
-            $visitedSlidesStr, 
-            $locStr, 
-            $isCompleted
-        );
-        $insProg->execute();
-        $insProg->close();
-    }
+    $uniqueCount = max(1, $currentSlide);
+    $visitedList = range(1, $uniqueCount);
 }
 
 // Record in onboard_module_sessions
@@ -290,26 +203,17 @@ $sessStmt = $conn->prepare("
         (?, ?, ?, ?, ?, ?, NOW())
 ");
 if ($sessStmt) {
-    $sessStmt->bind_param('iiiiss', $userId, $targetModId, $uniqueCount, $serverProgressPercent, $statusStr, $locStr);
+    $sessStmt->bind_param('iiiiss', $userId, $targetModId, $currentSlide, $serverProgressPercent, $statusStr, $locStr);
     $sessStmt->execute();
     $sessStmt->close();
 }
 
 // Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
-if (function_exists('updateEmployeeCourseProgress') && $userId > 0) {
-    $targetCourseId = $courseId;
-    if ($targetCourseId <= 0 && $targetModId > 0) {
-        $cLookup = $conn->query("SELECT moodle_course_id FROM onboard_modules WHERE id = " . (int)$targetModId . " LIMIT 1");
-        if ($cLookup && $cRow = $cLookup->fetch_assoc()) {
-            $targetCourseId = (int)$cRow['moodle_course_id'];
-        }
-    }
-    if ($targetCourseId > 0) {
-        if ($alreadyCompleted) {
-            markEmployeeCourseCompleted($userId, $targetCourseId, $conn);
-        } else {
-            updateEmployeeCourseProgress($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
-        }
+if (function_exists('updateEmployeeCourseProgress') && $userId > 0 && $targetCourseId > 0) {
+    if ($alreadyCompleted) {
+        markEmployeeCourseCompleted($userId, $targetCourseId, $conn);
+    } else {
+        updateEmployeeCourseProgress($userId, $targetCourseId, $serverProgressPercent, $locStr, null, null, $conn);
     }
 }
 

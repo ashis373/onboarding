@@ -64,8 +64,8 @@ function autoSyncMoodleUser($hexaUid, $conn) {
     }
 
     $username = trim($user['username']);
-    // Official employee email: ofc_mail or username@hexalearn.com (personal_email strictly forbidden)
-    $officialEmail = !empty($user['ofc_mail']) ? trim($user['ofc_mail']) : (strtolower($username) . '@hexalearn.com');
+    // Official employee email: ofc_mail or username@hexalearn.co.in (personal_email strictly forbidden)
+    $officialEmail = !empty($user['ofc_mail']) ? trim($user['ofc_mail']) : (strtolower($username) . '@hexalearn.co.in');
     $firstname = !empty($user['firstname']) ? trim($user['firstname']) : $username;
     $lastname = !empty($user['lastname']) ? trim($user['lastname']) : 'HexaLearn';
 

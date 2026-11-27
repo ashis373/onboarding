@@ -916,7 +916,7 @@ $moodleLoginUrl = defined('MOODLE_SSO_LOGIN_URL')
     ? MOODLE_SSO_LOGIN_URL 
     : 'https://lms.moodle.hexalearn.com/local/ssologin/login.php';
 
-$email = !empty($user['ofc_mail']) ? trim($user['ofc_mail']) : (strtolower($user['username']) . '@hexalearn.com');
+$email = !empty($user['ofc_mail']) ? trim($user['ofc_mail']) : (strtolower($user['username']) . '@hexalearn.co.in');
 $firstname = !empty($user['firstname']) ? trim($user['firstname']) : $user['username'];
 $lastname = !empty($user['lastname']) ? trim($user['lastname']) : 'HexaLearn';
 

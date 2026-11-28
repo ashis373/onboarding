@@ -1,58 +1,56 @@
 <?php
+ini_set('display_errors', '0');
+error_reporting(E_ALL);
+
 header("Content-Type: application/json; charset=UTF-8");
 header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
 header("Pragma: no-cache");
 
-// Disable PDO to prevent PDO connection failures from throwing HTTP 500
+// Disable PDO and prevent fatal DB failure for status check
 $NEED_PDO = false;
+$ALLOW_DB_FAILURE = true;
+
+// 1. Check session FIRST without needing DB connection
+if (session_status() === PHP_SESSION_NONE) {
+    if (isset($_COOKIE['corhis_session'])) {
+        session_name('corhis_session');
+    }
+    @session_start();
+}
+
+$user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
+if (!$user_id) {
+    echo json_encode(['authenticated' => false]);
+    exit;
+}
 
 try {
-    if (file_exists(__DIR__ . '/../config.php')) {
-        require_once __DIR__ . '/../config.php';
-    }
     require_once __DIR__ . '/../db.php';
 
-    if (session_status() === PHP_SESSION_NONE) {
-        @session_start();
-    }
-
-    $user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
-    if (!$user_id || !isset($conn) || !($conn instanceof mysqli) || $conn->connect_error) {
-        echo json_encode(['authenticated' => false]);
+    if (!isset($conn) || !($conn instanceof mysqli) || $conn->connect_error) {
+        echo json_encode(['authenticated' => false, 'error' => 'Database connection unavailable']);
         exit;
     }
 
-    // Cache table columns in session to eliminate repeated SHOW COLUMNS queries
-    $userCols = [];
-    if (!empty($_SESSION['user_table_cols']) && is_array($_SESSION['user_table_cols'])) {
-        $userCols = $_SESSION['user_table_cols'];
-    } else {
-        $cRes = $conn->query("SHOW COLUMNS FROM `user`");
-        if ($cRes) {
-            while ($cRow = $cRes->fetch_assoc()) {
-                $userCols[] = strtolower($cRow['Field']);
-            }
-        }
-        $_SESSION['user_table_cols'] = $userCols;
-    }
-
-    // Select only essential fields
-    $selectFields = ['u.uid', 'u.username', 'u.firstname', 'u.lastname', 'u.profile_img', 'u.joiningdate', 'u.user_role'];
-    if (in_array('emp_code', $userCols, true)) {
-        $selectFields[] = 'u.emp_code';
-    }
-    if (in_array('ofc_mail', $userCols, true)) {
-        $selectFields[] = 'u.ofc_mail';
-    }
-
-    $sql = "SELECT " . implode(', ', $selectFields) . " FROM user u WHERE u.uid = ? LIMIT 1";
+    // Direct query for essential fields
+    $sql = "SELECT u.uid, u.username, u.firstname, u.lastname, u.profile_img, u.joiningdate, u.user_role, u.emp_code, u.ofc_mail FROM `user` u WHERE u.uid = ? LIMIT 1";
     $user = null;
-    if ($stmt = $conn->prepare($sql)) {
+    if ($stmt = @$conn->prepare($sql)) {
         $stmt->bind_param("i", $user_id);
         if ($stmt->execute()) {
             $user = $stmt->get_result()->fetch_assoc();
         }
         $stmt->close();
+    } else {
+        // Fallback without emp_code/ofc_mail
+        $sqlFallback = "SELECT u.uid, u.username, u.firstname, u.lastname, u.profile_img, u.joiningdate, u.user_role FROM `user` u WHERE u.uid = ? LIMIT 1";
+        if ($stmtF = @$conn->prepare($sqlFallback)) {
+            $stmtF->bind_param("i", $user_id);
+            if ($stmtF->execute()) {
+                $user = $stmtF->get_result()->fetch_assoc();
+            }
+            $stmtF->close();
+        }
     }
 
     if (!$user) {
@@ -85,6 +83,6 @@ try {
     echo json_encode(['authenticated' => true, 'user' => $user], JSON_UNESCAPED_SLASHES);
 
 } catch (\Throwable $e) {
-    // Graceful fallback: return authenticated false instead of crashing with HTTP 500
+    // Graceful fallback: always return HTTP 200 with authenticated false
     echo json_encode(['authenticated' => false, 'error' => $e->getMessage()]);
 }

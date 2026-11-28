@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS `onboard_employee_courses` (
   `status` ENUM('not_started', 'in_progress', 'completed') DEFAULT 'not_started',
   `progress_percent` TINYINT DEFAULT 0,            -- 0 to 100%
   `is_completed` TINYINT(1) DEFAULT 0,             -- 1 when completed, 0 otherwise
+  `slides_viewed` INT DEFAULT 0,                   -- Slides completed by employee
+  `total_slides` INT DEFAULT 10,                   -- Canonical total slides in package
   `lesson_location` VARCHAR(100) DEFAULT NULL,     -- Resume slide bookmark (e.g. 'Page 17/18')
   `suspend_data` TEXT DEFAULT NULL,                -- Articulate Storyline resume memory
   `total_time` VARCHAR(50) DEFAULT '00:00:00',     -- Time spent inside course

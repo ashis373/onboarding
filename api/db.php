@@ -9,18 +9,33 @@ if (file_exists(__DIR__ . '/config.local.php')) {
     require_once __DIR__ . '/config.local.php';
 }
 
+if (file_exists(__DIR__ . '/config.php')) {
+    require_once __DIR__ . '/config.php';
+}
+
 $coreBootstrap = dirname(__DIR__, 2) . '/core/bootstrap.php';
 if (file_exists($coreBootstrap)) {
     require_once $coreBootstrap;
 } elseif (file_exists(__DIR__ . '/../../config.php')) {
     require_once __DIR__ . '/../../config.php';
+} elseif (file_exists(__DIR__ . '/../../../config.php')) {
+    require_once __DIR__ . '/../../../config.php';
 }
 ob_end_clean();
 
 use CorHis\Core\Config\Config;
 use CorHis\Core\Config\Environment;
 
-$isLocal = class_exists('CorHis\Core\Config\Environment') ? Environment::isLocal() : true;
+$httpHost = $_SERVER['HTTP_HOST'] ?? '';
+$isLocal = false;
+if (class_exists('CorHis\Core\Config\Environment')) {
+    $isLocal = Environment::isLocal();
+} else {
+    $isLocal = ($httpHost === 'localhost' || $httpHost === '127.0.0.1' || strpos($httpHost, '192.168.') !== false || (php_sapi_name() === 'cli' && stripos(__DIR__, 'onboardlatestdrive') !== false));
+    if (stripos($httpHost, 'hexalearn.com') !== false) {
+        $isLocal = false;
+    }
+}
 
 if (!defined('DB_HOST')) define('DB_HOST', class_exists('CorHis\Core\Config\Config') ? (string)Config::get('database.host', $isLocal ? '127.0.0.1' : 'localhost') : '127.0.0.1');
 if (!defined('DB_USER')) define('DB_USER', class_exists('CorHis\Core\Config\Config') ? (string)Config::get('database.username', $isLocal ? 'root' : 'u413479707_prod') : 'root');

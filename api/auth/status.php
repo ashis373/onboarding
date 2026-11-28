@@ -7,6 +7,9 @@ header("Pragma: no-cache");
 $NEED_PDO = false;
 
 try {
+    if (file_exists(__DIR__ . '/../config.php')) {
+        require_once __DIR__ . '/../config.php';
+    }
     require_once __DIR__ . '/../db.php';
 
     if (session_status() === PHP_SESSION_NONE) {

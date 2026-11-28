@@ -616,6 +616,12 @@ foreach ($orderedModules as $idx => $mod) {
             $calcPct = 0;
         }
 
+        $isTargetCertified = function_exists('isEmployeeCertified') && isEmployeeCertified((int)$targetUid, $conn);
+        if ($isTargetCertified && $cId !== 3) {
+            $isDone = true;
+            $calcPct = 100;
+        }
+
         // Synchronize Single Source of Truth Pillar 1 (onboard_employee_courses)
         if ($cId > 0) {
             if ($isDone) {

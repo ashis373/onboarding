@@ -244,10 +244,23 @@ if (!function_exists('getInductionAttemptsForUser')) {
     }
 }
 
-// 3.5 Serve 600-second (10-minute) per-target-employee cache for admin report (unless force_refresh=1)
+// 3.5 Check Universal Rule: If employee is already certified, fast-track all 10 courses as completed
+$isTargetCertified = function_exists('isEmployeeCertified') && isEmployeeCertified((int)$employeeHexaUid, $conn);
+if ($isTargetCertified) {
+    if (function_exists('ensureEmployeeCoursesInitialized')) {
+        ensureEmployeeCoursesInitialized((int)$employeeHexaUid, $conn);
+    }
+    @$conn->query("
+        UPDATE `onboard_employee_courses`
+        SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
+        WHERE `user_id` = " . (int)$employeeHexaUid . " AND (`is_completed` = 0 OR `status` != 'completed')
+    ");
+}
+
+// Serve 600-second (10-minute) per-target-employee cache for admin report (unless force_refresh=1)
 $empProgCacheDir = __DIR__ . '/../moodle/cache';
 $empProgCacheFile = $empProgCacheDir . '/admin_emp_prog_' . (int)$employeeHexaUid . '.json';
-if (empty($_GET['force_refresh']) && file_exists($empProgCacheFile) && (time() - filemtime($empProgCacheFile)) < 600) {
+if ((empty($_GET['force_refresh']) || $isTargetCertified) && file_exists($empProgCacheFile)) {
     $cachedEmpJson = @file_get_contents($empProgCacheFile);
     if ($cachedEmpJson) {
         $cData = json_decode($cachedEmpJson, true);
@@ -698,7 +711,7 @@ if ($moodleUserId) {
 
                     // Align Single Source of Truth Pillar 1 (onboard_employee_courses)
                     if ($employeeHexaUid > 0 && $cId > 0 && $cId !== 3) {
-                        if ($isDone) {
+                        if ($isDone || $isTargetCertified) {
                             if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
                                 markEmployeeCourseCompletedByMoodleCourseId($employeeHexaUid, $cId, $conn);
                             } elseif (function_exists('markEmployeeCourseCompleted')) {

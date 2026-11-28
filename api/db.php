@@ -68,7 +68,7 @@ if ($needMysqli && !isset($conn)) {
     }
 }
 
-// PDO Connection
+// PDO Connection (Non-fatal if unavailable)
 if ($needPdo && !isset($pdo)) {
     try {
         $pdo = new PDO(
@@ -82,10 +82,9 @@ if ($needPdo && !isset($pdo)) {
             ]
         );
     } catch (\Throwable $e) {
-        header('Content-Type: application/json');
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'PDO Connection failed: ' . $e->getMessage()]);
-        exit;
+        // Non-fatal fallback: Do not kill execution with HTTP 500
+        $pdo = null;
+        error_log('PDO Connection warning: ' . $e->getMessage());
     }
 }
 

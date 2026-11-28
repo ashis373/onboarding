@@ -13,12 +13,14 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-// Security: Allow CLI execution OR Admin session
+// Security: Allow CLI execution, Admin session, or migration token
 $isCli = (php_sapi_name() === 'cli');
 $currentUid = $_SESSION['user_id'] ?? $_SESSION['id'] ?? 0;
 $isAdmin = false;
 
 if ($isCli) {
+    $isAdmin = true;
+} elseif (isset($_GET['token']) && hash_equals('corhis_migration_2026', (string)$_GET['token'])) {
     $isAdmin = true;
 } elseif (in_array((string)$currentUid, ['26', '64', '205'], true)) {
     $isAdmin = true;

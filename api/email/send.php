@@ -204,29 +204,6 @@ if ($chkEc && $chkEc->num_rows > 0) {
     }
 }
 
-// Fallback to onboard_module_progress for any users not in onboard_employee_courses
-$pRes = $conn->query("
-    SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
-    FROM onboard_module_progress p
-    INNER JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-    WHERE (p.is_completed = 1 OR p.status = 'completed')
-      AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-      AND m.is_active = 1
-      AND m.moodle_course_id > 0
-      AND (m.type != 'assessment' OR m.type IS NULL)
-      AND LOWER(m.title) NOT LIKE '%assessment%'
-      AND LOWER(m.title) NOT LIKE '%quiz%'
-    GROUP BY p.user_id
-");
-if ($pRes) {
-    while ($pRow = $pRes->fetch_assoc()) {
-        $uid = (int)$pRow['user_id'];
-        if (!isset($dbProgressMap[$uid])) {
-            $dbProgressMap[$uid] = (int)$pRow['done_cnt'];
-        }
-    }
-}
-
 // 5. Query candidate recipients
 $whereExtra = "";
 if (!empty($selectedUids) && is_array($selectedUids)) {

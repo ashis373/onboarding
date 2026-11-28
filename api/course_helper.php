@@ -145,6 +145,8 @@ if (!function_exists('ensureOnboardEmployeeCoursesTable')) {
             `status` ENUM('not_started', 'in_progress', 'completed') DEFAULT 'not_started',
             `progress_percent` TINYINT DEFAULT 0,
             `is_completed` TINYINT(1) DEFAULT 0,
+            `slides_viewed` INT DEFAULT 0,
+            `total_slides` INT DEFAULT 10,
             `lesson_location` VARCHAR(100) DEFAULT NULL,
             `suspend_data` TEXT DEFAULT NULL,
             `total_time` VARCHAR(50) DEFAULT '00:00:00',
@@ -157,6 +159,12 @@ if (!function_exists('ensureOnboardEmployeeCoursesTable')) {
 
         $res = $conn->query($sql);
         if ($res) {
+            // Check for slides columns idempotently
+            $colChk = $conn->query("SHOW COLUMNS FROM `onboard_employee_courses` LIKE 'total_slides'");
+            if ($colChk && $colChk->num_rows === 0) {
+                @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `slides_viewed` INT DEFAULT 0 AFTER `is_completed`");
+                @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `total_slides` INT DEFAULT 10 AFTER `slides_viewed`");
+            }
             $checked = true;
             return true;
         }
@@ -176,8 +184,8 @@ if (!function_exists('ensureEmployeeCoursesInitialized')) {
         $curriculum = getStandardCurriculumCourses();
         $stmt = $conn->prepare("
             INSERT IGNORE INTO `onboard_employee_courses` 
-            (`user_id`, `course_order`, `moodle_course_id`, `course_name`, `status`, `progress_percent`, `is_completed`) 
-            VALUES (?, ?, ?, ?, 'not_started', 0, 0)
+            (`user_id`, `course_order`, `moodle_course_id`, `course_name`, `status`, `progress_percent`, `is_completed`, `slides_viewed`, `total_slides`)
+            VALUES (?, ?, ?, ?, 'not_started', 0, 0, 0, ?)
         ");
 
         if (!$stmt) return false;
@@ -186,7 +194,8 @@ if (!function_exists('ensureEmployeeCoursesInitialized')) {
             $cOrder = (int)$order;
             $mId = (int)$course['moodle_course_id'];
             $name = (string)$course['title'];
-            $stmt->bind_param("iiis", $userId, $cOrder, $mId, $name);
+            $totSlides = (int)($course['total_slides'] ?? 10);
+            $stmt->bind_param("iiisi", $userId, $cOrder, $mId, $name, $totSlides);
             $stmt->execute();
         }
         $stmt->close();
@@ -204,7 +213,7 @@ if (!function_exists('getEmployeeCoursesWithLockStatus')) {
 
         $stmt = $conn->prepare("
             SELECT `id`, `user_id`, `course_order`, `moodle_course_id`, `course_name`, 
-                   `status`, `progress_percent`, `is_completed`, `lesson_location`, 
+                   `status`, `progress_percent`, `is_completed`, `slides_viewed`, `total_slides`, `lesson_location`,
                    `suspend_data`, `total_time`, `completed_at`, `last_synced_at`
             FROM `onboard_employee_courses`
             WHERE `user_id` = ?
@@ -228,7 +237,7 @@ if (!function_exists('getEmployeeCoursesWithLockStatus')) {
         if ($isCertified) {
             @$conn->query("
                 UPDATE `onboard_employee_courses`
-                SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
+                SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `slides_viewed` = `total_slides`, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
                 WHERE `user_id` = " . (int)$userId . " AND (`is_completed` = 0 OR `status` != 'completed')
             ");
         }

@@ -144,32 +144,6 @@ if ($mRes) {
             }
         }
 
-        if (!$hasEcRecords) {
-            $pSql = "SELECT status, is_completed, score, total_time_seconds 
-                     FROM onboard_module_progress 
-                     WHERE module_id = $mId";
-            $pRes = $conn->query($pSql);
-            if ($pRes) {
-                while ($p = $pRes->fetch_assoc()) {
-                    $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
-                    if ($isDone) {
-                        $compCount++;
-                    } elseif ($p['status'] === 'failed') {
-                        $failedCount++;
-                    } elseif ($p['status'] === 'in_progress' || in_array($p['status'], ['incomplete', 'suspend', 'browsed'], true)) {
-                        $inProgCount++;
-                    }
-
-                    if ($p['score'] !== null) {
-                        $scores[] = (float)$p['score'];
-                    }
-                    if (!empty($p['total_time_seconds'])) {
-                        $totalTimeSeconds += (int)$p['total_time_seconds'];
-                    }
-                }
-            }
-        }
-
         // Real assessment attempts from onboard_assessment_attempts
         $attSql = "SELECT score, is_passed, result FROM onboard_assessment_attempts WHERE module_id = $mId";
         $attRes = $conn->query($attSql);

@@ -316,7 +316,7 @@ function syncAllLinkedEmployeesCategoryCourses($conn, $categoryId = 1) {
 
 /**
  * Persists live SCORM tracking and multi-attempt assessment history into local MySQL tables:
- * 1. `onboard_module_progress`: Per-employee monotonic progress (time & progress never regress).
+ * 1. `onboard_employee_courses`: Per-employee monotonic progress (Pillar 1 Single Source of Truth).
  * 2. `onboard_assessment_attempts`: Preserves every historical attempt (Attempt 1, 2, 3...).
  * 3. `onboard_module_sessions`: Records study session checkpoints for slide tracking audit.
  *

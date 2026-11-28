@@ -66,28 +66,12 @@ $orderBy       = "ORDER BY " . ($hasRoadmapDay ? "m.roadmap_day ASC, " : "") . (
 
 $sqlModules = "SELECT m.id, m.title, m.type, m.duration_minutes, m.video_url, m.file_url, m.is_active,
                       $roadmapSelect
-                      CASE 
-                        WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END)
-                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 0
-                        WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 1 
-                        ELSE 0 
-                      END AS is_completed,
-                      CASE 
-                        WHEN ec.id IS NOT NULL THEN ec.status
-                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
-                        WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 'completed' 
-                        ELSE COALESCE(p.status, 'not_started') 
-                      END AS status,
-                      CASE 
-                        WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE ec.progress_percent END)
-                        WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN COALESCE(p.progress_percent, 0)
-                        WHEN p.is_completed = 1 OR p.status IN ('completed', 'passed') THEN 100 
-                        ELSE COALESCE(p.progress_percent, 0)
-                      END AS progress_percent,
-                      p.score AS score,
-                      COALESCE(ec.total_time, p.total_time, '') AS total_time
+                      CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END AS is_completed,
+                      COALESCE(ec.status, 'not_started') AS status,
+                      CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE COALESCE(ec.progress_percent, 0) END AS progress_percent,
+                      NULL AS score,
+                      COALESCE(ec.total_time, '') AS total_time
                FROM onboard_modules m
-               LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
                LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))
                WHERE m.is_active = 1
                $orderBy";
@@ -101,7 +85,7 @@ $roadmapPhases = [
 ];
 
 if ($stmt = $conn->prepare($sqlModules)) {
-    $stmt->bind_param('ii', $user_id, $user_id);
+    $stmt->bind_param('i', $user_id);
     if ($stmt->execute()) {
         $res = $stmt->get_result();
         while ($row = $res->fetch_assoc()) {
@@ -263,29 +247,6 @@ if ($isAdmin) {
             }
         }
 
-        // Fallback to legacy table if 0
-        if ($completedCount === 0) {
-            $cResLegacy = $conn->query("
-                SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
-                FROM onboard_module_progress p
-                JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = p.user_id
-                JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
-                INNER JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-                WHERE (p.is_completed = 1 OR p.status = 'completed')
-                  AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                  AND m.is_active = 1
-                  AND m.moodle_course_id > 0
-                  AND (m.type != 'assessment' OR m.type IS NULL)
-                  AND LOWER(m.title) NOT LIKE '%assessment%'
-                  AND LOWER(m.title) NOT LIKE '%quiz%'
-                GROUP BY p.user_id
-                HAVING done_cnt >= $activeModulesCount
-            ");
-            if ($cResLegacy) {
-                $completedCount = $cResLegacy->num_rows;
-            }
-        }
-
         // Average completion across all enrolled trainees
         if ($hasEcTable) {
             $avgSql = "
@@ -295,30 +256,6 @@ if ($isAdmin) {
                     FROM onboard_moodle_users m_usr
                     JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
                     LEFT JOIN onboard_employee_courses ec ON ec.user_id = m_usr.hexa_uid AND ec.is_completed = 1
-                    GROUP BY m_usr.hexa_uid
-                ) as t
-            ";
-            if ($aRes = $conn->query($avgSql)) {
-                $avgComp = round((float)($aRes->fetch_assoc()['avg_pct'] ?? 0));
-            }
-        }
-
-        if ($avgComp === 0) {
-            $avgSql = "
-                SELECT AVG(t.pct) as avg_pct FROM (
-                    SELECT m_usr.hexa_uid,
-                           LEAST(100.0, COUNT(DISTINCT m.id) * 100.0 / $activeModulesCount) as pct
-                    FROM onboard_moodle_users m_usr
-                    JOIN `user` u ON u.uid = m_usr.hexa_uid AND IFNULL(u.status, 0) = 0
-                    LEFT JOIN onboard_module_progress p ON p.user_id = m_usr.hexa_uid
-                        AND (p.is_completed = 1 OR p.status = 'completed')
-                        AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                    LEFT JOIN onboard_modules m ON (m.id = p.module_id OR (m.moodle_cmid > 0 AND m.moodle_cmid = p.module_id))
-                        AND m.is_active = 1
-                        AND m.moodle_course_id > 0
-                        AND (m.type != 'assessment' OR m.type IS NULL)
-                        AND LOWER(m.title) NOT LIKE '%assessment%'
-                        AND LOWER(m.title) NOT LIKE '%quiz%'
                     GROUP BY m_usr.hexa_uid
                 ) as t
             ";

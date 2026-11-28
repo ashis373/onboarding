@@ -734,29 +734,6 @@ if ($moodleUserId) {
                         }
                     }
 
-                    // Align local database progress directly with authoritative live Moodle SCORM track status
-                    if ($employeeHexaUid > 0 && !empty($scormId) && ($isMoodleLiveOk || $isTargetCertified)) {
-                        $dbStatus = ($isDone || $isTargetCertified) ? 'completed' : (($statusFinal === 'ready') ? 'not_started' : $statusFinal);
-                        $escStatus = $conn->real_escape_string($dbStatus);
-                        $doneVal = ($isDone || $isTargetCertified) ? 1 : 0;
-                        $slViewed = ($isDone || $isTargetCertified) ? $totSlides : $curSlide;
-                        $conn->query("
-                            UPDATE onboard_module_progress 
-                            SET 
-                                status = '{$escStatus}',
-                                is_completed = {$doneVal},
-                                progress_percent = {$progPercent},
-                                slides_viewed = {$slViewed},
-                                total_slides = {$totSlides},
-                                last_synced_at = NOW()
-                            WHERE user_id = {$employeeHexaUid}
-                              AND (
-                                  module_id = {$scormId} 
-                                  OR module_id IN (SELECT id FROM onboard_modules WHERE moodle_cmid = {$scormId} OR moodle_course_id = {$cId})
-                              )
-                        ");
-                    }
-
                     if ($isAssessment && !empty($attemptHistory)) {
                         foreach ($attemptHistory as $ah) {
                             if ($ah['score'] === null && (empty($ah['duration']) || $ah['duration'] === '0s') && empty($ah['date'])) {
@@ -830,24 +807,23 @@ $modules = [];
             m.moodle_course_id,
             m.moodle_cmid,
             m.moodle_scoid,
-            p.status,
-            p.progress_percent,
-            p.highest_progress_percent,
-            p.score,
-            p.highest_score,
-            p.passing_score,
-            COALESCE(ec.total_time, p.total_time) AS total_time,
-            p.total_time_seconds,
-            p.attempts,
-            p.slides_viewed,
-            p.total_slides,
-            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE p.is_completed END AS is_completed,
-            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE p.progress_percent END AS progress_percent,
-            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed' ELSE p.status END AS status,
+            ec.status,
+            ec.progress_percent,
+            ec.progress_percent AS highest_progress_percent,
+            NULL AS score,
+            NULL AS highest_score,
+            80 AS passing_score,
+            ec.total_time AS total_time,
+            0 AS total_time_seconds,
+            1 AS attempts,
+            COALESCE(ec.slides_viewed, ec.total_slides, 10) AS slides_viewed,
+            COALESCE(ec.total_slides, 10) AS total_slides,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END AS is_completed,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE COALESCE(ec.progress_percent, 0) END AS progress_percent,
+            CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 'completed' ELSE COALESCE(ec.status, 'not_started') END AS status,
             ec.is_completed AS ec_is_completed,
-            p.last_synced_at
+            ec.last_synced_at
         FROM onboard_modules m
-        LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
         LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))
         WHERE m.is_active = 1
         ORDER BY m.id ASC
@@ -855,7 +831,7 @@ $modules = [];
 
     $modStmt = $conn->prepare($modQuery);
     if ($modStmt) {
-        $modStmt->bind_param("ii", $progLookupUid, $progLookupUid);
+        $modStmt->bind_param("i", $progLookupUid);
         $modStmt->execute();
         $res = $modStmt->get_result();
         $idx = 1;

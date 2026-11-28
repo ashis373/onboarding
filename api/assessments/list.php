@@ -17,8 +17,7 @@ if (!$user_id) {
 // Release session lock early to prevent blocking concurrent API requests
 session_write_close();
 
-// Check how many modules the user has completed
-// Prioritize Pillar 1: onboard_employee_courses, with fallback to legacy onboard_module_progress
+// Check how many modules the user has completed from Single Source of Truth: onboard_employee_courses
 $completed_modules_count = 0;
 try {
     $hasEcTbl = false;
@@ -27,11 +26,6 @@ try {
         $cntEcStmt = $pdo->prepare('SELECT COUNT(*) AS c FROM onboard_employee_courses WHERE user_id = ? AND is_completed = 1');
         $cntEcStmt->execute([$user_id]);
         $completed_modules_count = intval($cntEcStmt->fetch()['c'] ?? 0);
-    }
-    if ($completed_modules_count === 0) {
-        $cntModStmt = $pdo->prepare('SELECT COUNT(*) AS c FROM onboard_module_progress WHERE user_id = ? AND is_completed = 1');
-        $cntModStmt->execute([$user_id]);
-        $completed_modules_count = intval($cntModStmt->fetch()['c'] ?? 0);
     }
 } catch (Throwable $_e) {
     $completed_modules_count = 0;

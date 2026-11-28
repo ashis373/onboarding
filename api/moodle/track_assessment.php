@@ -8,7 +8,7 @@
  *   - Passing score >= 80% (Pass), < 80% (Fail)
  *   - Max 2 Attempts Lockout
  *   - Automated Alert Email on 2nd Failure (SENT STRICTLY ONCE) to Employee (ofc_mail only) + Dept Head, CC 2 Heads
- *   - Local-First MySQL Storage (onboard_induction_assessment_attempts & onboard_module_progress)
+ *   - Local-First MySQL Storage (onboard_induction_assessment_attempts)
  */
 
 header('Content-Type: application/json; charset=UTF-8');
@@ -167,7 +167,7 @@ if ($colChk && $colChk->num_rows === 0) {
 }
 
 // 5. Enforce 10 Induction Course Prerequisites
-// Prioritize Pillar 1: onboard_employee_courses, with fallback to legacy onboard_module_progress
+// Enforce 10 Induction Course Prerequisites via Pillar 1: onboard_employee_courses
 $totalReq = 10;
 $totalDone = 0;
 
@@ -178,26 +178,6 @@ $ecCheck = $conn->query("
 ");
 if ($ecCheck && ($ecRow = $ecCheck->fetch_assoc())) {
     $totalDone = (int)($ecRow['total_done'] ?? 0);
-}
-
-// Fallback to legacy onboard_module_progress if no rows found in onboard_employee_courses
-if ($totalDone === 0) {
-    $prereqQuery = "
-        SELECT COUNT(*) AS total_req,
-               SUM(CASE WHEN IFNULL(p.is_completed, 0) = 1 THEN 1 ELSE 0 END) AS total_done
-        FROM onboard_modules m
-        LEFT JOIN onboard_module_progress p 
-               ON p.module_id = m.id AND p.user_id = {$userId}
-        WHERE m.is_active = 1
-          AND m.moodle_course_id > 0
-          AND m.moodle_course_id != {$courseId}
-          AND (m.type != 'assessment' OR m.type IS NULL)
-          AND LOWER(m.title) NOT LIKE '%assessment%'
-          AND LOWER(m.title) NOT LIKE '%quiz%'
-    ";
-    $prereqRes = $conn->query($prereqQuery);
-    $prereqRow = $prereqRes ? $prereqRes->fetch_assoc() : null;
-    $totalDone = (int)($prereqRow['total_done'] ?? 0);
 }
 
 $isAdmin = (
@@ -362,45 +342,13 @@ $emailToLogged = null;
 $emailCcLogged = null;
 
 if ($isPassed) {
-    // PASS: Mark completed in local module progress
+    // PASS: Unlock status
     $isLocked = 0;
-    if ($modId > 0) {
-        $conn->query("
-            INSERT INTO onboard_module_progress 
-                (user_id, module_id, status, is_completed, progress_percent, score, attempts, completed_at, last_synced_at)
-            VALUES 
-                ({$userId}, {$modId}, 'completed', 1, 100, {$quizScore}, {$effectiveAttempt}, NOW(), NOW())
-            ON DUPLICATE KEY UPDATE
-                status = 'completed',
-                is_completed = 1,
-                progress_percent = 100,
-                score = GREATEST(IFNULL(score, 0), VALUES(score)),
-                attempts = VALUES(attempts),
-                completed_at = IFNULL(completed_at, NOW()),
-                last_synced_at = NOW()
-        ");
-    }
 } else {
     // FAIL: Check if this is 2nd attempt failure
     if ($effectiveAttempt >= 2) {
         $isLocked = 1; // Strictly locked after 2 failed attempts
         
-        // Mark module progress as failed and NOT completed
-        if ($modId > 0) {
-            $conn->query("
-                INSERT INTO onboard_module_progress 
-                    (user_id, module_id, status, is_completed, progress_percent, score, attempts, last_synced_at)
-                VALUES 
-                    ({$userId}, {$modId}, 'failed', 0, 0, {$quizScore}, {$effectiveAttempt}, NOW())
-                ON DUPLICATE KEY UPDATE
-                    status = 'failed',
-                    is_completed = 0,
-                    score = VALUES(score),
-                    attempts = VALUES(attempts),
-                    last_synced_at = NOW()
-            ");
-        }
-
         // Revoke any previous admin unlock overrides
         $conn->query("
             UPDATE onboard_course_unlock_overrides 
@@ -585,20 +533,6 @@ if ($isPassed) {
     } else {
         // FAIL on Attempt 1: Keep unlocked for retake
         $isLocked = 0;
-        if ($modId > 0) {
-            $conn->query("
-                INSERT INTO onboard_module_progress 
-                    (user_id, module_id, status, is_completed, progress_percent, score, attempts, last_synced_at)
-                VALUES 
-                    ({$userId}, {$modId}, 'failed', 0, 0, {$quizScore}, {$effectiveAttempt}, NOW())
-                ON DUPLICATE KEY UPDATE
-                    status = 'failed',
-                    is_completed = 0,
-                    score = VALUES(score),
-                    attempts = VALUES(attempts),
-                    last_synced_at = NOW()
-            ");
-        }
     }
 }
 

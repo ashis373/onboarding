@@ -385,19 +385,6 @@ if ($chkEc && $chkEc->num_rows > 0) {
     }
 }
 
-if (empty($progressMap)) {
-    $pRes = $conn->query("
-        SELECT module_id, status, is_completed, progress_percent, score, attempts, total_time, completed_at, started_at
-        FROM onboard_module_progress
-        WHERE user_id = {$targetUid}
-    ");
-    if ($pRes) {
-        while ($pRow = $pRes->fetch_assoc()) {
-            $progressMap[(int)$pRow['module_id']] = $pRow;
-        }
-    }
-}
-
 // Pre-fetch SCORM packages for ALL courses in 1 batch call
 $batchCourseIds = [];
 foreach ($orderedModules as $idxTmp => $mTmp) {
@@ -638,32 +625,6 @@ foreach ($orderedModules as $idx => $mod) {
                 }
             }
         }
-
-        // Synchronize local database table onboard_module_progress as legacy fallback
-        $syncDoneVal = $isDone ? 1 : 0;
-        $syncStatus = $isDone ? 'completed' : ($inProg ? 'in_progress' : 'not_started');
-        $syncSlides = $isDone ? $totSlides : $curSlide;
-        $escStatus = $conn->real_escape_string($syncStatus);
-        $escTime = $conn->real_escape_string($cleanTime);
-
-        // Update target employee record
-        $conn->query("
-            UPDATE onboard_module_progress 
-            SET status = '{$escStatus}', 
-                is_completed = {$syncDoneVal}, 
-                progress_percent = {$calcPct}, 
-                slides_viewed = {$syncSlides}, 
-                total_slides = {$totSlides}, 
-                total_time = '{$escTime}', 
-                last_synced_at = NOW()
-            WHERE user_id = {$targetUid}
-              AND (
-                  module_id = {$modId} 
-                  " . ($cmid > 0 ? "OR module_id = {$cmid} " : "") . "
-                  " . ($scormId > 0 ? "OR module_id = {$scormId} " : "") . "
-                  " . ($cId > 0 ? "OR module_id IN (SELECT id FROM onboard_modules WHERE moodle_course_id = {$cId}) " : "") . "
-              )
-        ");
     } else {
         // Fallback when Moodle API is unreachable: keep previous verified status without assuming completion
         $isDone = !empty($userProg['is_completed']) || strtolower((string)($userProg['status'] ?? '')) === 'completed' || (int)($userProg['progress_percent'] ?? 0) >= 100;

@@ -609,27 +609,6 @@ if ($user_id > 0) {
             $ecStmt->close();
         }
     }
-
-    // 2. Fallback / supplement with legacy onboard_module_progress
-    $pRes = $conn->query("SELECT module_id, status, score, progress_percent, total_time, attempts, slides_viewed, total_slides, visited_slides, is_completed, lesson_location, started_at, completed_at, last_synced_at FROM onboard_module_progress WHERE user_id = {$user_id}");
-    if ($pRes) {
-        while ($pr = $pRes->fetch_assoc()) {
-            $mId = (int)$pr['module_id'];
-            if (!isset($userProgressMap[$mId])) {
-                $userProgressMap[$mId] = $pr;
-            } else {
-                if (empty($userProgressMap[$mId]['started_at']) && !empty($pr['started_at'])) {
-                    $userProgressMap[$mId]['started_at'] = $pr['started_at'];
-                }
-                if (empty($userProgressMap[$mId]['completed_at']) && !empty($pr['completed_at'])) {
-                    $userProgressMap[$mId]['completed_at'] = $pr['completed_at'];
-                }
-                if (empty($userProgressMap[$mId]['last_synced_at']) && !empty($pr['last_synced_at'])) {
-                    $userProgressMap[$mId]['last_synced_at'] = $pr['last_synced_at'];
-                }
-            }
-        }
-    }
 }
 
 // Pre-fetch Authoritative Assessment Attempts from onboard_induction_assessment_attempts for this specific employee
@@ -1840,7 +1819,7 @@ foreach ($coursesResponse as $courseIdx => $course) {
     // Persist live tracking, monotonic progress, slide checkpoints, and attempt history into local MySQL
     persistMoodleTrackingToLocalSql($conn, $user_id, $enrichedCourses);
 
-    // Guaranteed direct sync into onboard_module_progress for all courses and modules
+    // Self-healing: Automatically verify missing module configurations in onboard_modules
     $syncAudit = [];
     foreach ($enrichedCourses as $encCourse) {
         $cMoodleId = (int)($encCourse['id'] ?? 0);

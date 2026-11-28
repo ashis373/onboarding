@@ -131,47 +131,6 @@ if ($chkEc && $chkEc->num_rows > 0) {
     }
 }
 
-// Fallback to onboard_module_progress for legacy users
-$progSql = "SELECT user_id, module_id, status, is_completed, score, total_time_seconds, progress_percent FROM onboard_module_progress";
-$pRes = $conn->query($progSql);
-
-if ($pRes) {
-    while ($p = $pRes->fetch_assoc()) {
-        $uId = (int)$p['user_id'];
-        $rawMId = (int)$p['module_id'];
-        $mId = isset($modulesMap[$rawMId]) ? $rawMId : ($cmidToIdMap[$rawMId] ?? null);
-
-        // Strictly count only enrolled onboarding employees and valid modules (skip if already aggregated from new table)
-        if (!isset($employees[$uId]) || !$mId || !isset($modulesMap[$mId]) || isset($usersWithEc[$uId])) {
-            continue;
-        }
-
-        $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['in_progress', 'incomplete', 'suspend', 'browsed'], true);
-        $isProg = !$isDone && ($p['status'] === 'in_progress' || in_array($p['status'], ['incomplete', 'suspend', 'browsed'], true) || (float)($p['progress_percent'] ?? 0) > 0);
-
-        if ($isDone) {
-            $completedUsersPerModule[$mId][$uId] = true;
-            unset($inProgUsersPerModule[$mId][$uId]);
-        } elseif ($isProg && empty($completedUsersPerModule[$mId][$uId])) {
-            $inProgUsersPerModule[$mId][$uId] = true;
-        }
-
-        if ($p['score'] !== null) {
-            $moduleUserScores[$mId][$uId] = (float)$p['score'];
-        }
-
-        if (!empty($p['total_time_seconds'])) {
-            $sec = (int)$p['total_time_seconds'];
-            if ($sec > 0) {
-                $prev = $moduleUserTime[$mId][$uId] ?? 0;
-                if ($sec > $prev) {
-                    $moduleUserTime[$mId][$uId] = $sec;
-                }
-            }
-        }
-    }
-}
-
 // Compute individual enrolled employee completions
 $totalHeadcount = count($employees);
 $overallSumPercent = 0;

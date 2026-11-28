@@ -107,13 +107,13 @@ if ($targetModuleId > 0) {
     }
 }
 
-// Also update onboard_module_progress and recalculate progress_percent immediately
+// Also update onboard_employee_courses and recalculate progress_percent immediately
 if ($targetModuleId > 0) {
     $progStmt = $conn->prepare("
-        UPDATE onboard_module_progress 
+        UPDATE onboard_employee_courses
         SET total_slides = ?,
             progress_percent = IF(is_completed = 1, 100, IF(slides_viewed > 0, LEAST(95, GREATEST(5, ROUND((slides_viewed / ?) * 100))), LEAST(95, GREATEST(5, ROUND((1 / ?) * 100)))))
-        WHERE module_id = ?
+        WHERE moodle_course_id = (SELECT moodle_course_id FROM onboard_modules WHERE id = ?)
     ");
     if ($progStmt) {
         $progStmt->bind_param('iiii', $totalSlides, $totalSlides, $totalSlides, $targetModuleId);

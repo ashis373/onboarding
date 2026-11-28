@@ -91,9 +91,9 @@ if ($empRes) {
     }
 }
 
-// Also check if any users in onboard_module_progress or onboard_assessment_attempts are not in $employees (e.g. if their status is not 0 or specific UID)
+// Also check if any users in onboard_employee_courses or onboard_induction_assessment_attempts are not in $employees
 $activeProgressUids = [];
-$progUidsRes = $conn->query("SELECT DISTINCT user_id FROM onboard_module_progress");
+$progUidsRes = $conn->query("SELECT DISTINCT user_id FROM onboard_employee_courses");
 if ($progUidsRes) {
     while ($pr = $progUidsRes->fetch_assoc()) {
         $pUid = (int)$pr['user_id'];
@@ -170,47 +170,7 @@ if ($chkEcTable && $chkEcTable->num_rows > 0) {
     }
 }
 
-// Fallback to onboard_module_progress for legacy employees not in onboard_employee_courses
-$progressSql = "
-    SELECT p.user_id, p.module_id, p.status, p.is_completed, p.progress_percent, p.score, p.passing_score, p.attempts, p.last_synced_at, p.completed_at
-    FROM onboard_module_progress p
-";
-$pRes = $conn->query($progressSql);
 $userModuleStatuses = []; // [uid => [mod_id => status]]
-if ($pRes) {
-    while ($p = $pRes->fetch_assoc()) {
-        $uId = (int)$p['user_id'];
-        $mId = (int)$p['module_id'];
-        if (!isset($employees[$uId]) || isset($usersInNewTable[$uId])) continue;
-
-        $isDone = ($p['is_completed'] == 1 || $p['status'] === 'completed') && !in_array($p['status'], ['in_progress', 'incomplete', 'suspend', 'browsed'], true);
-        $isFail = ($p['status'] === 'failed' || ($p['score'] !== null && (float)$p['score'] < (float)($p['passing_score'] ?: 80) && (int)$p['attempts'] > 0));
-        $isProg = !$isDone && ($p['status'] === 'in_progress' || in_array($p['status'], ['incomplete', 'suspend', 'browsed'], true) || (int)$p['progress_percent'] > 0);
-
-        if ($isDone) {
-            $employees[$uId]['completedCount']++;
-        } elseif ($isFail) {
-            $employees[$uId]['failedCount']++;
-        } elseif ($isProg) {
-            $employees[$uId]['inProgressCount']++;
-        }
-
-        if ($p['last_synced_at']) {
-            if (!$employees[$uId]['lastActivity'] || $p['last_synced_at'] > $employees[$uId]['lastActivity']) {
-                $employees[$uId]['lastActivity'] = $p['last_synced_at'];
-            }
-        }
-
-        $userModuleStatuses[$uId][$mId] = [
-            'status' => $p['status'],
-            'is_completed' => $isDone,
-            'is_failed' => $isFail,
-            'score' => $p['score'],
-            'progress_percent' => $p['progress_percent'],
-            'attempts' => $p['attempts']
-        ];
-    }
-}
 
 // Calculate percentages
 $completedEmployeesCount = 0;
@@ -383,7 +343,7 @@ if ($rAttRes) {
     }
 }
 
-// From Module Progress & Employee Courses
+// From Employee Courses
 $recentProgSql = "
     SELECT 'ec' AS src, ec.id, ec.user_id, ec.status, ec.is_completed, ec.progress_percent, 100 AS score, ec.total_time,
            COALESCE(ec.completed_at, ec.last_synced_at) as event_time,
@@ -391,14 +351,6 @@ $recentProgSql = "
     FROM onboard_employee_courses ec
     LEFT JOIN user u ON u.uid = ec.user_id
     WHERE ec.status != 'not_started' AND (ec.progress_percent > 0 OR ec.is_completed = 1)
-    UNION
-    SELECT 'p' AS src, p.id, p.user_id, p.status, p.is_completed, p.progress_percent, p.score, p.total_time,
-           COALESCE(p.completed_at, p.last_synced_at, p.started_at) as event_time,
-           m.title as module_title, u.firstname, u.lastname, u.profile_img
-    FROM onboard_module_progress p
-    LEFT JOIN onboard_modules m ON m.id = p.module_id
-    LEFT JOIN user u ON u.uid = p.user_id
-    WHERE p.status != 'not_started' AND (p.progress_percent > 0 OR p.is_completed = 1)
     ORDER BY event_time DESC
     LIMIT 10
 ";

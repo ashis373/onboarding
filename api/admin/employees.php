@@ -215,7 +215,7 @@ if ($totalModules > 0) {
     $compRes = $conn->query("
         SELECT 
             u_sub.uid AS user_id,
-            IFNULL(ec.ec_cnt, IFNULL(legacy.done_cnt, 0)) AS done_cnt
+            IFNULL(ec.ec_cnt, 0) AS done_cnt
         FROM user u_sub
         JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = u_sub.uid
         LEFT JOIN (
@@ -224,19 +224,6 @@ if ($totalModules > 0) {
             WHERE is_completed = 1 OR status = 'completed'
             GROUP BY user_id
         ) ec ON ec.user_id = u_sub.uid
-        LEFT JOIN (
-            SELECT p.user_id, COUNT(DISTINCT m.id) AS done_cnt
-            FROM onboard_module_progress p
-            INNER JOIN onboard_modules m ON m.id = p.module_id
-            WHERE (p.is_completed = 1 OR p.status = 'completed')
-              AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-              AND m.is_active = 1
-              AND m.moodle_course_id > 0
-              AND (m.type != 'assessment' OR m.type IS NULL)
-              AND LOWER(m.title) NOT LIKE '%assessment%'
-              AND LOWER(m.title) NOT LIKE '%quiz%'
-            GROUP BY p.user_id
-        ) legacy ON legacy.user_id = u_sub.uid
         WHERE $empStatusCond
         HAVING done_cnt >= $totalModules
     ");
@@ -312,7 +299,7 @@ try {
         LEFT JOIN (
             SELECT 
                 u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, IFNULL(legacy.done_cnt, 0)) AS done_cnt
+                IFNULL(ec.ec_cnt, 0) AS done_cnt
             FROM user u_sub
             LEFT JOIN (
                 SELECT user_id, COUNT(*) AS ec_cnt 
@@ -320,19 +307,6 @@ try {
                 WHERE (is_completed = 1 OR status = 'completed') 
                 GROUP BY user_id
             ) ec ON ec.user_id = u_sub.uid
-            LEFT JOIN (
-                SELECT p.user_id, COUNT(DISTINCT om.id) AS done_cnt
-                FROM onboard_module_progress p
-                INNER JOIN onboard_modules om ON om.id = p.module_id
-                WHERE (p.is_completed = 1 OR p.status = 'completed')
-                  AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                  AND om.is_active = 1
-                  AND om.moodle_course_id > 0
-                  AND (om.type != 'assessment' OR om.type IS NULL)
-                  AND LOWER(om.title) NOT LIKE '%assessment%'
-                  AND LOWER(om.title) NOT LIKE '%quiz%'
-                GROUP BY p.user_id
-            ) legacy ON legacy.user_id = u_sub.uid
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
             SELECT DISTINCT user_id FROM onboard_induction_assessment_attempts
@@ -377,7 +351,7 @@ try {
         LEFT JOIN (
             SELECT 
                 u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, IFNULL(legacy.done_cnt, 0)) AS done_cnt
+                IFNULL(ec.ec_cnt, 0) AS done_cnt
             FROM user u_sub
             LEFT JOIN (
                 SELECT user_id, COUNT(*) AS ec_cnt 
@@ -385,19 +359,6 @@ try {
                 WHERE (is_completed = 1 OR status = 'completed') 
                 GROUP BY user_id
             ) ec ON ec.user_id = u_sub.uid
-            LEFT JOIN (
-                SELECT p.user_id, COUNT(DISTINCT om.id) AS done_cnt
-                FROM onboard_module_progress p
-                INNER JOIN onboard_modules om ON om.id = p.module_id
-                WHERE (p.is_completed = 1 OR p.status = 'completed')
-                  AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                  AND om.is_active = 1
-                  AND om.moodle_course_id > 0
-                  AND (om.type != 'assessment' OR om.type IS NULL)
-                  AND LOWER(om.title) NOT LIKE '%assessment%'
-                  AND LOWER(om.title) NOT LIKE '%quiz%'
-                GROUP BY p.user_id
-            ) legacy ON legacy.user_id = u_sub.uid
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
             SELECT user_id FROM onboard_induction_assessment_attempts WHERE result = 'Passed' OR Quiz_score >= 80 GROUP BY user_id
@@ -436,7 +397,7 @@ try {
         INNER JOIN (
             SELECT 
                 u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, IFNULL(legacy.done_cnt, 0)) AS done_cnt
+                IFNULL(ec.ec_cnt, 0) AS done_cnt
             FROM user u_sub
             LEFT JOIN (
                 SELECT user_id, COUNT(*) AS ec_cnt 
@@ -444,19 +405,6 @@ try {
                 WHERE (is_completed = 1 OR status = 'completed') 
                 GROUP BY user_id
             ) ec ON ec.user_id = u_sub.uid
-            LEFT JOIN (
-                SELECT p.user_id, COUNT(DISTINCT om.id) AS done_cnt
-                FROM onboard_module_progress p
-                INNER JOIN onboard_modules om ON om.id = p.module_id
-                WHERE (p.is_completed = 1 OR p.status = 'completed')
-                  AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-                  AND om.is_active = 1
-                  AND om.moodle_course_id > 0
-                  AND (om.type != 'assessment' OR om.type IS NULL)
-                  AND LOWER(om.title) NOT LIKE '%assessment%'
-                  AND LOWER(om.title) NOT LIKE '%quiz%'
-                GROUP BY p.user_id
-            ) legacy ON legacy.user_id = u_sub.uid
             HAVING done_cnt >= $totalModules
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
@@ -605,7 +553,7 @@ $fromAndJoins = "
     LEFT JOIN (
         SELECT 
             u_sub.uid AS user_id,
-            IFNULL(ec.ec_cnt, IFNULL(legacy.done_cnt, 0)) AS done_cnt
+            IFNULL(ec.ec_cnt, 0) AS done_cnt
         FROM user u_sub
         LEFT JOIN (
             SELECT user_id, COUNT(*) AS ec_cnt 
@@ -613,32 +561,12 @@ $fromAndJoins = "
             WHERE (is_completed = 1 OR status = 'completed') 
             GROUP BY user_id
         ) ec ON ec.user_id = u_sub.uid
-        LEFT JOIN (
-            SELECT p.user_id, COUNT(DISTINCT om.id) AS done_cnt
-            FROM onboard_module_progress p
-            INNER JOIN onboard_modules om ON om.id = p.module_id
-            WHERE (p.is_completed = 1 OR p.status = 'completed')
-              AND p.status NOT IN ('incomplete', 'in_progress', 'suspend', 'browsed')
-              AND om.is_active = 1
-              AND om.moodle_course_id > 0
-              AND (om.type != 'assessment' OR om.type IS NULL)
-              AND LOWER(om.title) NOT LIKE '%assessment%'
-              AND LOWER(om.title) NOT LIKE '%quiz%'
-            GROUP BY p.user_id
-        ) legacy ON legacy.user_id = u_sub.uid
     ) prg ON (prg.user_id = u.uid OR (m.hexa_uid IS NOT NULL AND prg.user_id = m.hexa_uid))
     LEFT JOIN (
         SELECT user_id, 1 AS has_started
         FROM onboard_employee_courses
         WHERE is_completed = 1 OR status != 'not_started' OR progress_percent > 0
         GROUP BY user_id
-        UNION
-        SELECT p.user_id, 1 AS has_started
-        FROM onboard_module_progress p
-        INNER JOIN onboard_modules om ON om.id = p.module_id
-        WHERE om.is_active = 1 AND om.moodle_course_id > 0
-          AND (p.attempts > 0 OR p.progress_percent > 0 OR p.status = 'in_progress' OR p.time_spent_seconds > 0)
-        GROUP BY p.user_id
     ) act ON (act.user_id = u.uid OR (m.hexa_uid IS NOT NULL AND act.user_id = m.hexa_uid))
 ";
 

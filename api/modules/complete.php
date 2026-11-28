@@ -33,18 +33,6 @@ if ($modStmt) {
     $modStmt->close();
 }
 
-// 2. Legacy telemetry update (NEVER sets is_completed = 1)
-// Official completion is strictly confirmed by Moodle LMS. Client slide completion is capped at 99%.
-$sql = "INSERT INTO onboard_module_progress (user_id, module_id, is_completed, progress_percent, last_viewed_at)
-        VALUES (?, ?, 0, 99, NOW())
-        ON DUPLICATE KEY UPDATE progress_percent = GREATEST(progress_percent, 99), last_viewed_at = NOW()";
-
-if ($stmt = $conn->prepare($sql)) {
-  $stmt->bind_param('ii', $user_id, $module_id);
-  $stmt->execute();
-  $stmt->close();
-}
-
 echo json_encode(['success' => true, 'message' => 'Slide bookmark updated. Official completion requires Moodle confirmation.']);
 $conn->close();
 exit;

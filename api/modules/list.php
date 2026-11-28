@@ -37,26 +37,18 @@ $modules = [];
 $sql = "SELECT m.id, m.title, m.type, m.description, m.duration_minutes, m.video_url, m.file_url,
                $prereqSelect
                $slidesSelect
-               CASE 
-                 WHEN ec.id IS NOT NULL THEN (CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END)
-                 ELSE IFNULL(p.is_completed, 0)
-               END AS is_completed,
-               CASE 
-                 WHEN ec.id IS NOT NULL THEN ec.status
-                 WHEN p.status IN ('in_progress', 'incomplete', 'suspend', 'browsed') THEN 'in_progress'
-                 ELSE COALESCE(p.status, 'not_started')
-               END AS status,
-               p.started_at, p.last_viewed_at, 
-               COALESCE(ec.progress_percent, p.progress_pct, 0) AS progress_pct, 
-               COALESCE(ec.total_time, p.time_spent_seconds, 0) AS time_spent_seconds
+               CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 1 ELSE 0 END AS is_completed,
+               COALESCE(ec.status, 'not_started') AS status,
+               ec.last_synced_at AS started_at, ec.last_synced_at AS last_viewed_at,
+               CASE WHEN ec.is_completed = 1 OR ec.status = 'completed' THEN 100 ELSE COALESCE(ec.progress_percent, 0) END AS progress_pct,
+               COALESCE(ec.total_time, 0) AS time_spent_seconds
         FROM onboard_modules m
-        LEFT JOIN onboard_module_progress p ON p.module_id = m.id AND p.user_id = ?
         LEFT JOIN onboard_employee_courses ec ON ec.user_id = ? AND (ec.moodle_course_id = m.moodle_course_id OR (m.id = 11 AND ec.moodle_course_id = 9) OR (m.id = 6 AND ec.moodle_course_id = 3))
         WHERE m.is_active = 1
         ORDER BY m.id ASC";
 
 if ($stmt = $conn->prepare($sql)) {
-  $stmt->bind_param('ii', $user_id, $user_id);
+  $stmt->bind_param('i', $user_id);
   if ($stmt->execute()) {
     $res = $stmt->get_result();
     while ($row = $res->fetch_assoc()) { 

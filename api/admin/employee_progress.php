@@ -890,61 +890,8 @@ $modules = [];
     $attempts = getInductionAttemptsForUser($conn, $employeeHexaUid);
 }
 
-// 6. Fetch Study Session Checkpoints Log (with timezone conversion from UTC to Asia/Kolkata)
+// 6. Study Sessions (Retired legacy table - returning empty array cleanly)
 $sessions = [];
-$tblCheck = $conn->query("SHOW TABLES LIKE 'onboard_module_sessions'");
-if ($tblCheck && $tblCheck->num_rows > 0) {
-    $sessStmt = $conn->prepare("
-        SELECT 
-            s.id,
-            s.module_id,
-            COALESCE(m.title, 'SCORM Activity') AS module_title,
-            s.session_time,
-            s.session_seconds,
-            s.slides_viewed,
-            s.progress_percent,
-            s.score,
-            s.status,
-            s.recorded_at
-        FROM onboard_module_sessions s
-        LEFT JOIN onboard_modules m ON m.id = s.module_id
-        WHERE s.user_id = ?
-        ORDER BY s.recorded_at DESC
-        LIMIT 20
-    ");
-    if ($sessStmt) {
-        $sessStmt->bind_param("i", $progLookupUid);
-        $sessStmt->execute();
-        $sessRes = $sessStmt->get_result();
-        while ($s = $sessRes->fetch_assoc()) {
-            $sessDate = '';
-            if (!empty($s['recorded_at'])) {
-                try {
-                    $dt = new DateTime($s['recorded_at'], new DateTimeZone('UTC'));
-                    $dt->setTimezone(new DateTimeZone('Asia/Kolkata'));
-                    $sessDate = $dt->format('M j, Y, g:i A');
-                } catch (\Exception $e) {
-                    $sessDate = date('M j, Y, g:i A', strtotime($s['recorded_at']));
-                }
-            }
-
-            $sessions[] = [
-                'id' => (int)$s['id'],
-                'module_id' => (int)$s['module_id'],
-                'module_title' => $s['module_title'] ?? 'Module',
-                'session_time' => $s['session_time'],
-                'session_seconds' => (int)$s['session_seconds'],
-                'slides_viewed' => (int)$s['slides_viewed'],
-                'progress_percent' => (int)$s['progress_percent'],
-                'score' => $s['score'] !== null ? (float)$s['score'] : null,
-                'status' => $s['status'],
-                'date' => $sessDate,
-                'recorded_at' => $s['recorded_at']
-            ];
-        }
-        $sessStmt->close();
-    }
-}
 
 // 7. Calculate overall progress summary metrics
 $totalModCount = count($modules);

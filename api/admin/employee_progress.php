@@ -257,32 +257,19 @@ if ($isTargetCertified) {
     ");
 }
 
-// Serve 600-second (10-minute) per-target-employee cache for admin report (unless force_refresh=1)
+// Clean up any stale per-user report cache so live database truth is always served
 $empProgCacheDir = __DIR__ . '/../moodle/cache';
 $empProgCacheFile = $empProgCacheDir . '/admin_emp_prog_' . (int)$employeeHexaUid . '.json';
-if ((empty($_GET['force_refresh']) || $isTargetCertified) && file_exists($empProgCacheFile)) {
-    $cachedEmpJson = @file_get_contents($empProgCacheFile);
-    if ($cachedEmpJson) {
-        $cData = json_decode($cachedEmpJson, true);
-        if (is_array($cData) && !empty($cData['success'])) {
-            $freshAtt = getInductionAttemptsForUser($conn, $employeeHexaUid);
-            $cData['attempts'] = is_array($freshAtt) ? $freshAtt : [];
-            if (isset($cData['progress_summary'])) {
-                $cData['progress_summary']['total_attempts'] = count($cData['attempts']);
-            }
-            header('Content-Type: application/json; charset=UTF-8');
-            echo json_encode($cData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-            exit;
-        }
-    }
+if (file_exists($empProgCacheFile)) {
+    @unlink($empProgCacheFile);
 }
 
 $modules = [];
 $attempts = [];
 $moodleSuccess = false;
 
-// 4. If Moodle User ID is linked, query LIVE Moodle REST API for real-time SCORM & quiz telemetry
-if ($moodleUserId) {
+// 4. If Moodle User ID is linked and employee is NOT already certified, query LIVE Moodle REST API
+if ($moodleUserId && !$isTargetCertified) {
     // Load configured total_slides from onboard_modules and canonical curriculum
     $moduleSlidesMap = [];
     $modSlideRes = $conn->query("SELECT moodle_course_id, moodle_cmid, id, total_slides FROM onboard_modules WHERE is_active = 1");
@@ -773,30 +760,24 @@ if ($moodleUserId) {
     }
 }
 
-// 5. Fallback: If Moodle API returned empty or failed, fetch from MySQL database tables
+// 5. Build report from MySQL database tables (Pillar 1: courses, Pillar 2: assessment)
 if (!$moodleSuccess || empty($modules)) {
-    // 3.5 Serve 600-second (10-minute) per-target-employee cache for admin report (unless force_refresh=1)
-$empProgCacheDir = __DIR__ . '/../moodle/cache';
-$empProgCacheFile = $empProgCacheDir . '/admin_emp_prog_' . (int)$employeeHexaUid . '.json';
-if (empty($_GET['force_refresh']) && file_exists($empProgCacheFile) && (time() - filemtime($empProgCacheFile)) < 600) {
-    $cachedEmpJson = @file_get_contents($empProgCacheFile);
-    if ($cachedEmpJson) {
-        $cData = json_decode($cachedEmpJson, true);
-        if (is_array($cData) && !empty($cData['success'])) {
-            $freshAtt = getInductionAttemptsForUser($conn, $employeeHexaUid);
-            $cData['attempts'] = is_array($freshAtt) ? $freshAtt : [];
-            if (isset($cData['progress_summary'])) {
-                $cData['progress_summary']['total_attempts'] = count($cData['attempts']);
-            }
-            header('Content-Type: application/json; charset=UTF-8');
-            echo json_encode($cData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-            exit;
+    $modules = [];
+    $progLookupUid = $employeeHexaUid > 0 ? $employeeHexaUid : (int)$moodleUserId;
+
+    // Fetch authoritative Induction Assessment Attempts first
+    $attempts = getInductionAttemptsForUser($conn, $employeeHexaUid);
+    $hasPassedAssessment = $isTargetCertified;
+    $bestAssessmentScore = null;
+    foreach ($attempts as $att) {
+        if (!empty($att['is_passed']) || ($att['result'] ?? '') === 'Passed' || ($att['score'] ?? 0) >= 80) {
+            $hasPassedAssessment = true;
+        }
+        if (isset($att['score']) && ($bestAssessmentScore === null || $att['score'] > $bestAssessmentScore)) {
+            $bestAssessmentScore = (float)$att['score'];
         }
     }
-}
 
-$modules = [];
-    $progLookupUid = $employeeHexaUid > 0 ? $employeeHexaUid : (int)$moodleUserId;
     $modQuery = "
         SELECT 
             m.id, 
@@ -845,14 +826,49 @@ $modules = [];
             $isDone = !$isFailed && (!empty($r['ec_is_completed']) || !empty($r['is_completed']) || in_array($statusStr, ['completed', 'passed'], true)) && !in_array($statusStr, ['incomplete', 'in_progress', 'suspend', 'browsed'], true);
             $isInProgress = !$isDone && !$isFailed && ($statusStr === 'in_progress' || in_array($statusStr, ['incomplete', 'suspend', 'browsed'], true) || (int)($r['progress_percent'] ?? 0) > 0 || (int)($r['total_time_seconds'] ?? 0) > 0);
 
-            if ($isDone) {
+            // Connect Pillar 2 Assessment to Induction Assessment Attempts
+            if ($isAssessment) {
+                if ($hasPassedAssessment || $isTargetCertified) {
+                    $isDone = true;
+                    $isFailed = false;
+                    $isInProgress = false;
+                    $statusFinal = 'completed';
+                    $rawScore = $bestAssessmentScore !== null ? $bestAssessmentScore : 100;
+                    $r['score'] = $rawScore;
+                    $r['highest_score'] = $rawScore;
+                    $r['progress_percent'] = 100;
+                    $r['slides_viewed'] = 1;
+                    $r['total_slides'] = 1;
+                } elseif (!empty($attempts)) {
+                    $isDone = false;
+                    $isFailed = true;
+                    $isInProgress = false;
+                    $statusFinal = 'failed';
+                    $rawScore = $bestAssessmentScore;
+                    $r['score'] = $rawScore;
+                    $r['highest_score'] = $rawScore;
+                } else {
+                    $statusFinal = 'ready';
+                }
+            } elseif ($isTargetCertified) {
+                $isDone = true;
+                $isFailed = false;
+                $isInProgress = false;
                 $statusFinal = 'completed';
-            } elseif ($isFailed) {
-                $statusFinal = 'failed';
-            } elseif ($isInProgress) {
-                $statusFinal = 'in_progress';
+                $r['progress_percent'] = 100;
+                if (empty($r['slides_viewed']) || $r['slides_viewed'] < $r['total_slides']) {
+                    $r['slides_viewed'] = $r['total_slides'];
+                }
             } else {
-                $statusFinal = 'ready';
+                if ($isDone) {
+                    $statusFinal = 'completed';
+                } elseif ($isFailed) {
+                    $statusFinal = 'failed';
+                } elseif ($isInProgress) {
+                    $statusFinal = 'in_progress';
+                } else {
+                    $statusFinal = 'ready';
+                }
             }
 
             $timeSpent = $r['total_time'] ?: '00:00:00';
@@ -877,7 +893,7 @@ $modules = [];
                 'passing_score' => (int)($r['passing_score'] ?: $r['module_passing_score'] ?: 80),
                 'time_spent' => $timeSpent,
                 'time_seconds' => (int)($r['total_time_seconds'] ?? 0),
-                'attempts' => (int)($r['attempts'] ?? ($isAssessment ? 1 : 0)),
+                'attempts' => (int)($r['attempts'] ?? ($isAssessment ? count($attempts) : 0)),
                 'slides_viewed' => (int)($r['slides_viewed'] ?? 0),
                 'total_slides' => (int)($r['total_slides'] ?? 0),
                 'last_synced_at' => $r['last_synced_at']
@@ -885,9 +901,6 @@ $modules = [];
         }
         $modStmt->close();
     }
-
-    // Authoritative Induction Assessment Attempts strictly from onboard_induction_assessment_attempts
-    $attempts = getInductionAttemptsForUser($conn, $employeeHexaUid);
 }
 
 // 6. Study Sessions (Retired legacy table - returning empty array cleanly)

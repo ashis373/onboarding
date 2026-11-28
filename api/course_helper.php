@@ -485,8 +485,8 @@ if (!function_exists('isEmployeeCertified')) {
             $chkAtt->close();
         }
 
-        // 2. Check user_certificates
-        $chkCert = $conn->prepare("SELECT id FROM `user_certificates` WHERE `user_id` = ? LIMIT 1");
+        // 2. Check onboard_certificate_records (Pillar 2 Certificate Storage)
+        $chkCert = $conn->prepare("SELECT id FROM `onboard_certificate_records` WHERE `user_id` = ? LIMIT 1");
         if ($chkCert) {
             $chkCert->bind_param("i", $userId);
             $chkCert->execute();

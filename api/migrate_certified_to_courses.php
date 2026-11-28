@@ -115,7 +115,7 @@ try {
         @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `total_slides` INT DEFAULT 10 AFTER `slides_viewed`");
     }
 
-    // 4. Step 2: Fetch all certified users (passed assessment or issued certificate)
+    // 4. Step 2: Fetch all certified users from onboard_induction_assessment_attempts
     $certifiedUids = [];
     $attRes = $conn->query("
         SELECT DISTINCT user_id
@@ -129,15 +129,19 @@ try {
         }
     }
 
-    $certRes = $conn->query("
-        SELECT DISTINCT user_id
-        FROM `user_certificates`
-        WHERE certificate_number IS NOT NULL AND certificate_number != ''
-    ");
-    if ($certRes) {
-        while ($r = $certRes->fetch_assoc()) {
-            $uid = (int)$r['user_id'];
-            if ($uid > 0) $certifiedUids[$uid] = true;
+    // Also check onboard_certificate_records safely if table exists
+    $chkCertTbl = $conn->query("SHOW TABLES LIKE 'onboard_certificate_records'");
+    if ($chkCertTbl && $chkCertTbl->num_rows > 0) {
+        $certRes = $conn->query("
+            SELECT DISTINCT user_id
+            FROM `onboard_certificate_records`
+            WHERE certificate_number IS NOT NULL AND certificate_number != ''
+        ");
+        if ($certRes) {
+            while ($r = $certRes->fetch_assoc()) {
+                $uid = (int)$r['user_id'];
+                if ($uid > 0) $certifiedUids[$uid] = true;
+            }
         }
     }
 

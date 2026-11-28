@@ -18,7 +18,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 6,
                 'scoid' => 8,
                 'title' => 'Employee Onboarding 1 SCORM',
-                'description' => 'Orientation and overview of HexaLearn culture and values.'
+                'description' => 'Orientation and overview of HexaLearn culture and values.',
+                'total_slides' => 18
             ],
             2 => [
                 'order' => 2,
@@ -26,7 +27,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 7,
                 'scoid' => 10,
                 'title' => 'Work Rules and Work Life M-2',
-                'description' => 'Work ethics, attendance guidelines, and workplace policies.'
+                'description' => 'Work ethics, attendance guidelines, and workplace policies.',
+                'total_slides' => 18
             ],
             3 => [
                 'order' => 3,
@@ -34,7 +36,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 8,
                 'scoid' => 12,
                 'title' => 'Leave & Holidays',
-                'description' => 'Understanding leave entitlements, holiday calendar, and leave application rules.'
+                'description' => 'Understanding leave entitlements, holiday calendar, and leave application rules.',
+                'total_slides' => 22
             ],
             4 => [
                 'order' => 4,
@@ -42,7 +45,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 10,
                 'scoid' => 18,
                 'title' => 'Code of Conduct and Workplace Behavior',
-                'description' => 'Professional conduct, non-discrimination, and respectful workplace norms.'
+                'description' => 'Professional conduct, non-discrimination, and respectful workplace norms.',
+                'total_slides' => 24
             ],
             5 => [
                 'order' => 5,
@@ -50,7 +54,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 9,
                 'scoid' => 14,
                 'title' => 'IT, Confidentiality & Security',
-                'description' => 'Data privacy, information security guidelines, and IT usage policies.'
+                'description' => 'Data privacy, information security guidelines, and IT usage policies.',
+                'total_slides' => 19
             ],
             6 => [
                 'order' => 6,
@@ -58,7 +63,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 11,
                 'scoid' => 20,
                 'title' => 'Prevention of Sexual Harassment',
-                'description' => 'POSH awareness, guidelines, and grievance redressal mechanism.'
+                'description' => 'POSH awareness, guidelines, and grievance redressal mechanism.',
+                'total_slides' => 20
             ],
             7 => [
                 'order' => 7,
@@ -66,7 +72,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 12,
                 'scoid' => 22,
                 'title' => 'Compensation and Benefits',
-                'description' => 'Salary structure, medical insurance, statutory benefits, and perks.'
+                'description' => 'Salary structure, medical insurance, statutory benefits, and perks.',
+                'total_slides' => 18
             ],
             8 => [
                 'order' => 8,
@@ -74,7 +81,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 14,
                 'scoid' => 24,
                 'title' => 'Performance and Career Growth',
-                'description' => 'Appraisal cycles, KPI frameworks, and professional growth opportunities.'
+                'description' => 'Appraisal cycles, KPI frameworks, and professional growth opportunities.',
+                'total_slides' => 18
             ],
             9 => [
                 'order' => 9,
@@ -82,7 +90,8 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 15,
                 'scoid' => 26,
                 'title' => 'HR Processes and Employee Support',
-                'description' => 'HR helpdesk, reimbursement workflows, and company communication channels.'
+                'description' => 'HR helpdesk, reimbursement workflows, and company communication channels.',
+                'total_slides' => 10
             ],
             10 => [
                 'order' => 10,
@@ -90,9 +99,32 @@ if (!function_exists('getStandardCurriculumCourses')) {
                 'cmid' => 16,
                 'scoid' => 28,
                 'title' => 'Safety, Security, and Workplace Essentials',
-                'description' => 'Fire safety, emergency protocols, and workplace ergonomics.'
+                'description' => 'Fire safety, emergency protocols, and workplace ergonomics.',
+                'total_slides' => 24
             ]
         ];
+    }
+}
+
+if (!function_exists('getCanonicalCourseSlideCount')) {
+    /**
+     * Canonical total slide counts for the 10 standard onboarding courses.
+     * Prevents needing live Moodle calls or DB lookups for slide totals.
+     */
+    function getCanonicalCourseSlideCount(int $moodleCourseId): int {
+        static $slideMap = [
+            2 => 18,
+            4 => 18,
+            5 => 22,
+            8 => 24,
+            6 => 19,
+            9 => 20,
+            10 => 18,
+            11 => 18,
+            12 => 10,
+            13 => 24
+        ];
+        return $slideMap[$moodleCourseId] ?? 10;
     }
 }
 

@@ -850,12 +850,15 @@ foreach ($coursesResponse as $courseIdx => $course) {
                 }
 
                 // Authoritative slide counts for verified Storyline packages
-                if ($cId === 2 || $targetModId === 5 || $targetModId === 1) {
+                if (function_exists('getCanonicalCourseSlideCount')) {
+                    $canonCount = getCanonicalCourseSlideCount($cId);
+                    if ($canonCount > 0) $configuredTotalSlides = $canonCount;
+                } elseif ($cId === 2 || $targetModId === 5 || $targetModId === 1) {
                     if ($configuredTotalSlides <= 0 || $configuredTotalSlides === 10) $configuredTotalSlides = 18;
                 } elseif ($cId === 4 || $targetModId === 7 || $targetModId === 3) {
                     if ($configuredTotalSlides <= 0 || $configuredTotalSlides === 10) $configuredTotalSlides = 18;
                 } elseif ($cId === 5 || $targetModId === 8) {
-                    if ($configuredTotalSlides <= 0 || $configuredTotalSlides === 10) $configuredTotalSlides = 22;
+                    if ($configuredTotalSlides <= 0 || $configuredTotalSlides === 22) $configuredTotalSlides = 22;
                 } elseif ($cId === 6 || $targetModId === 9 || $targetModId === 4) {
                     if ($configuredTotalSlides <= 0 || $configuredTotalSlides === 10) $configuredTotalSlides = 19;
                 } elseif ($cId === 3 || $targetModId === 6 || $targetModId === 2) {

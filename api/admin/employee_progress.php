@@ -283,7 +283,7 @@ $moodleSuccess = false;
 
 // 4. If Moodle User ID is linked, query LIVE Moodle REST API for real-time SCORM & quiz telemetry
 if ($moodleUserId) {
-    // Load configured total_slides from onboard_modules
+    // Load configured total_slides from onboard_modules and canonical curriculum
     $moduleSlidesMap = [];
     $modSlideRes = $conn->query("SELECT moodle_course_id, moodle_cmid, id, total_slides FROM onboard_modules WHERE is_active = 1");
     if ($modSlideRes) {
@@ -294,6 +294,16 @@ if ($moodleUserId) {
             if (!empty($msr['moodle_cmid'])) {
                 $moduleSlidesMap['cm_' . (int)$msr['moodle_cmid']] = (int)$msr['total_slides'];
             }
+        }
+    }
+    // Merge canonical total_slides from course_helper so Moodle calls are never needed for slide counts
+    if (function_exists('getStandardCurriculumCourses')) {
+        foreach (getStandardCurriculumCourses() as $scc) {
+            $sccMcId = (int)$scc['moodle_course_id'];
+            $sccCmId = (int)$scc['cmid'];
+            $sccTot = (int)($scc['total_slides'] ?? 10);
+            $moduleSlidesMap[$sccMcId] = $sccTot;
+            $moduleSlidesMap['cm_' . $sccCmId] = $sccTot;
         }
     }
 
@@ -596,17 +606,11 @@ if ($moodleUserId) {
                         }
                     }
 
-                    $totSlides = $moduleSlidesMap[$cId] ?? $moduleSlidesMap['cm_' . $scormId] ?? 10;
-                    // Authoritative slide counts for verified Storyline packages
-                    if ($cId === 2) {
-                        if ($totSlides <= 0 || $totSlides === 10) $totSlides = 18;
-                    } elseif ($cId === 4) {
-                        if ($totSlides <= 0 || $totSlides === 10) $totSlides = 18;
-                    } elseif ($cId === 5) {
-                        if ($totSlides <= 0 || $totSlides === 30 || $totSlides === 10) $totSlides = 17;
-                    } elseif ($cId === 6) {
-                        if ($totSlides <= 0 || $totSlides === 10) $totSlides = 19;
-                    }
+                    // Canonical total slides for the course
+                    $totSlides = function_exists('getCanonicalCourseSlideCount')
+                        ? getCanonicalCourseSlideCount($cId)
+                        : ($moduleSlidesMap[$cId] ?? $moduleSlidesMap['cm_' . $scormId] ?? 10);
+                    if ($totSlides <= 0) $totSlides = 10;
                     $lessonLoc = trim($trackMap['cmi.core.lesson_location'] ?? $trackMap['cmi.location'] ?? '');
                     $suspendData = trim($trackMap['cmi.suspend_data'] ?? $trackMap['suspend_data'] ?? '');
                     $curSlide = 0;
@@ -634,8 +638,11 @@ if ($moodleUserId) {
                     $slidePct = ($curSlide > 0 && $totSlides > 0) ? min(95, max(5, (int)round(($curSlide / $totSlides) * 100))) : 0;
 
                     $progPercent = 0;
-                    if ($isDone) {
+                    if ($isDone || $isTargetCertified) {
                         $progPercent = 100;
+                        $curSlide = $totSlides;
+                        $isDone = true;
+                        $status = 'completed';
                     } elseif ($isFailed) {
                         $progPercent = $rawScore !== null ? (int)round($rawScore) : 0;
                     } elseif ($slidePct > 0) {
@@ -644,7 +651,7 @@ if ($moodleUserId) {
                         $progPercent = 20;
                     }
 
-                    $statusFinal = $isDone ? 'completed' : ($isFailed ? 'failed' : ($progPercent > 0 || $timeSec > 0 ? 'in_progress' : 'ready'));
+                    $statusFinal = ($isDone || $isTargetCertified) ? 'completed' : ($isFailed ? 'failed' : ($progPercent > 0 || $timeSec > 0 ? 'in_progress' : 'ready'));
 
                     $course['scorms'][] = [
                         'id' => $scormId,
@@ -728,11 +735,11 @@ if ($moodleUserId) {
                     }
 
                     // Align local database progress directly with authoritative live Moodle SCORM track status
-                    if ($employeeHexaUid > 0 && !empty($scormId) && $isMoodleLiveOk) {
-                        $dbStatus = ($statusFinal === 'ready') ? 'not_started' : $statusFinal;
+                    if ($employeeHexaUid > 0 && !empty($scormId) && ($isMoodleLiveOk || $isTargetCertified)) {
+                        $dbStatus = ($isDone || $isTargetCertified) ? 'completed' : (($statusFinal === 'ready') ? 'not_started' : $statusFinal);
                         $escStatus = $conn->real_escape_string($dbStatus);
-                        $doneVal = $isDone ? 1 : 0;
-                        $slViewed = $isDone ? $totSlides : $curSlide;
+                        $doneVal = ($isDone || $isTargetCertified) ? 1 : 0;
+                        $slViewed = ($isDone || $isTargetCertified) ? $totSlides : $curSlide;
                         $conn->query("
                             UPDATE onboard_module_progress 
                             SET 

@@ -35,10 +35,39 @@ if (!$isAdmin) {
     exit;
 }
 
-// 1. Ensure onboard_employee_courses table exists
-ensureOnboardEmployeeCoursesTable($conn);
+// 1. Step 1: Explicitly create onboard_employee_courses table if not exists, and verify all columns
+$createTableSql = "
+    CREATE TABLE IF NOT EXISTS `onboard_employee_courses` (
+        `id` INT AUTO_INCREMENT PRIMARY KEY,
+        `user_id` INT NOT NULL,
+        `course_order` TINYINT NOT NULL,
+        `moodle_course_id` INT NOT NULL,
+        `course_name` VARCHAR(150) NOT NULL,
+        `status` ENUM('not_started', 'in_progress', 'completed') DEFAULT 'not_started',
+        `progress_percent` TINYINT DEFAULT 0,
+        `is_completed` TINYINT(1) DEFAULT 0,
+        `slides_viewed` INT DEFAULT 0,
+        `total_slides` INT DEFAULT 10,
+        `lesson_location` VARCHAR(100) DEFAULT NULL,
+        `suspend_data` TEXT DEFAULT NULL,
+        `total_time` VARCHAR(50) DEFAULT '00:00:00',
+        `completed_at` DATETIME DEFAULT NULL,
+        `last_synced_at` DATETIME DEFAULT NULL,
+        UNIQUE KEY `uniq_user_course` (`user_id`, `course_order`),
+        KEY `idx_user_status` (`user_id`, `is_completed`),
+        KEY `idx_moodle_course` (`moodle_course_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+";
+$tableCreated = $conn->query($createTableSql);
 
-// 2. Fetch all certified users (passed assessment or issued certificate)
+// Self-healing: if the table already existed previously without slides columns, add them automatically
+$colChk = $conn->query("SHOW COLUMNS FROM `onboard_employee_courses` LIKE 'total_slides'");
+if ($colChk && $colChk->num_rows === 0) {
+    @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `slides_viewed` INT DEFAULT 0 AFTER `is_completed`");
+    @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `total_slides` INT DEFAULT 10 AFTER `slides_viewed`");
+}
+
+// 2. Step 2: Fetch all certified users (passed assessment or issued certificate)
 $certifiedUids = [];
 $attRes = $conn->query("
     SELECT DISTINCT user_id 

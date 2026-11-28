@@ -189,13 +189,18 @@ foreach ($modulesMap as $mId => $m) {
     ];
 }
 
-// 4. Assessment pass/fail rates from onboard_assessment_attempts (for enrolled employees)
+// 4. Assessment pass/fail rates from authoritative onboard_induction_assessment_attempts (Pillar 2)
 $totalAttempts = 0;
 $passedAttempts = 0;
 $failedAttempts = 0;
 $attemptScores = [];
 
-$attSql = "SELECT user_id, score, is_passed, result FROM onboard_assessment_attempts";
+$chkIndTbl = $conn->query("SHOW TABLES LIKE 'onboard_induction_assessment_attempts'");
+if ($chkIndTbl && $chkIndTbl->num_rows > 0) {
+    $attSql = "SELECT user_id, Quiz_score AS score, CASE WHEN result = 'Passed' OR Quiz_score >= 80 THEN 1 ELSE 0 END AS is_passed, result FROM onboard_induction_assessment_attempts";
+} else {
+    $attSql = "SELECT user_id, score, is_passed, result FROM onboard_assessment_attempts";
+}
 $attRes = $conn->query($attSql);
 if ($attRes) {
     while ($a = $attRes->fetch_assoc()) {

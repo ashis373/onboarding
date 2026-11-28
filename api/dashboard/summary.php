@@ -178,6 +178,28 @@ if ($hasAssessmentsTbl) {
     }
 }
 
+// Pillar 2 Check: Overwrite / populate assessment completion from authoritative onboard_induction_assessment_attempts
+$chkIndRes = $conn->query("
+    SELECT Quiz_score, result, attempt FROM onboard_induction_assessment_attempts 
+    WHERE user_id = " . (int)$user_id . " ORDER BY id DESC LIMIT 1
+");
+if ($chkIndRes && ($indRow = $chkIndRes->fetch_assoc())) {
+    $indScore = (float)$indRow['Quiz_score'];
+    $indPassed = ($indRow['result'] === 'Passed' || $indScore >= 80);
+    if ($indPassed) {
+        $assessments_completed_count = max(1, $assessments_completed_count);
+    }
+    if (!empty($assessments)) {
+        foreach ($assessments as &$asItem) {
+            if ($indPassed) {
+                $asItem['completed'] = true;
+                $asItem['score'] = max((int)($asItem['score'] ?? 0), (int)$indScore);
+            }
+        }
+        unset($asItem);
+    }
+}
+
 // 3. Admin stats (if admin)
 $adminStats = null;
 if ($isAdmin) {

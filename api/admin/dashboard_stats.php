@@ -170,6 +170,19 @@ if ($chkEcTable && $chkEcTable->num_rows > 0) {
     }
 }
 
+// Pillar 2: Credit Induction Assessment completion for employees who passed or are certified
+$passedInductionRes = $conn->query("
+    SELECT DISTINCT user_id FROM onboard_induction_assessment_attempts WHERE result = 'Passed' OR Quiz_score >= 80
+    UNION
+    SELECT DISTINCT user_id FROM onboard_certificates
+");
+$passedUidsMap = [];
+if ($passedInductionRes) {
+    while ($pRow = $passedInductionRes->fetch_assoc()) {
+        $passedUidsMap[(int)$pRow['user_id']] = true;
+    }
+}
+
 $userModuleStatuses = []; // [uid => [mod_id => status]]
 
 // Calculate percentages
@@ -179,12 +192,22 @@ $notStartedEmployeesCount = 0;
 $totalSumPercent = 0;
 
 foreach ($employees as $uId => &$emp) {
+    if (!empty($passedUidsMap[$uId])) {
+        $emp['completedCount']++; // Credit the 11th assessment module
+    }
+
     if ($totalActiveModules > 0) {
         $pct = round(($emp['completedCount'] / $totalActiveModules) * 100);
         $emp['percent'] = min(100, $pct);
     } else {
         $emp['percent'] = 0;
     }
+
+    // If all 10 courses done + assessment passed, guarantee 100%
+    if (!empty($passedUidsMap[$uId]) && $emp['completedCount'] >= 10) {
+        $emp['percent'] = 100;
+    }
+
     $totalSumPercent += $emp['percent'];
 
     if ($emp['percent'] >= 100) {
@@ -206,16 +229,31 @@ $completionRate = $totalEmployeesCount > 0 ? round(($completedEmployeesCount * 1
 $needsAttentionList = [];
 $seenAttentionUids = [];
 
-// A. Check from Assessment Attempts table
-$attSql = "
-    SELECT a.id, a.user_id, a.assessment_id, a.module_id, a.score, a.max_score, a.is_passed, a.result, 
-           a.attempt_number, a.attempted_at, a.started_at,
-           m.title AS module_title
-    FROM onboard_assessment_attempts a
-    LEFT JOIN onboard_modules m ON m.id = a.module_id
-    WHERE a.is_passed = 0 OR a.result = 'Failed' OR a.score < 80
-    ORDER BY COALESCE(a.attempted_at, a.started_at) DESC
-";
+// A. Check from authoritative onboard_induction_assessment_attempts (Pillar 2)
+$chkIndTable = $conn->query("SHOW TABLES LIKE 'onboard_induction_assessment_attempts'");
+if ($chkIndTable && $chkIndTable->num_rows > 0) {
+    $attSql = "
+        SELECT a.id, a.user_id, a.Quiz_score AS score, 100 AS max_score, 
+               CASE WHEN a.result = 'Passed' OR a.Quiz_score >= 80 THEN 1 ELSE 0 END AS is_passed,
+               a.result, a.attempt AS attempt_number, a.attempted_at,
+               'Induction Assessment' AS module_title
+        FROM onboard_induction_assessment_attempts a
+        WHERE a.user_id NOT IN (
+            SELECT user_id FROM onboard_induction_assessment_attempts WHERE result = 'Passed' OR Quiz_score >= 80
+        )
+        ORDER BY a.attempted_at DESC
+    ";
+} else {
+    $attSql = "
+        SELECT a.id, a.user_id, a.assessment_id, a.module_id, a.score, a.max_score, a.is_passed, a.result, 
+               a.attempt_number, a.attempted_at, a.started_at,
+               m.title AS module_title
+        FROM onboard_assessment_attempts a
+        LEFT JOIN onboard_modules m ON m.id = a.module_id
+        WHERE a.is_passed = 0 OR a.result = 'Failed' OR a.score < 80
+        ORDER BY COALESCE(a.attempted_at, a.started_at) DESC
+    ";
+}
 $attRes = $conn->query($attSql);
 if ($attRes) {
     while ($att = $attRes->fetch_assoc()) {

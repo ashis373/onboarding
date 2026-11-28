@@ -144,8 +144,13 @@ if ($mRes) {
             }
         }
 
-        // Real assessment attempts from onboard_assessment_attempts
-        $attSql = "SELECT score, is_passed, result FROM onboard_assessment_attempts WHERE module_id = $mId";
+        // Real assessment attempts from authoritative onboard_induction_assessment_attempts or legacy onboard_assessment_attempts
+        $isAssess = ($m['type'] === 'assessment' || stripos($m['title'], 'assessment') !== false || stripos($m['title'], 'quiz') !== false);
+        if ($isAssess) {
+            $attSql = "SELECT Quiz_score AS score, CASE WHEN result = 'Passed' OR Quiz_score >= 80 THEN 1 ELSE 0 END AS is_passed, result FROM onboard_induction_assessment_attempts";
+        } else {
+            $attSql = "SELECT score, is_passed, result FROM onboard_assessment_attempts WHERE module_id = $mId";
+        }
         $attRes = $conn->query($attSql);
         if ($attRes) {
             while ($a = $attRes->fetch_assoc()) {

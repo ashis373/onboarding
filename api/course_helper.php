@@ -192,11 +192,27 @@ if (!function_exists('getEmployeeCoursesWithLockStatus')) {
 
         // Calculate sequential unlocking
         $curriculum = getStandardCurriculumCourses();
+        $isCertified = isEmployeeCertified($userId, $conn);
+        if ($isCertified) {
+            @$conn->query("
+                UPDATE `onboard_employee_courses`
+                SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
+                WHERE `user_id` = " . (int)$userId . " AND (`is_completed` = 0 OR `status` != 'completed')
+            ");
+        }
         $previousCompleted = true; // Course 1 starts unlocked
 
         for ($i = 0; $i < count($courses); $i++) {
             $order = (int)$courses[$i]['course_order'];
-            $isComp = ((int)$courses[$i]['is_completed'] === 1 || $courses[$i]['status'] === 'completed');
+            if ($isCertified) {
+                $courses[$i]['is_completed'] = 1;
+                $courses[$i]['status'] = 'completed';
+                $courses[$i]['progress_percent'] = 100;
+                $courses[$i]['is_locked'] = false;
+                $isComp = true;
+            } else {
+                $isComp = ((int)$courses[$i]['is_completed'] === 1 || $courses[$i]['status'] === 'completed');
+            }
             
             // Enrich with curriculum details
             if (isset($curriculum[$order])) {
@@ -208,7 +224,7 @@ if (!function_exists('getEmployeeCoursesWithLockStatus')) {
             if ($order === 1) {
                 $courses[$i]['is_locked'] = false;
             } else {
-                $courses[$i]['is_locked'] = !$previousCompleted && !$isComp;
+                $courses[$i]['is_locked'] = $isCertified ? false : (!$previousCompleted && !$isComp);
             }
 
             // Update running completed status for the next course in sequence
@@ -399,12 +415,64 @@ if (!function_exists('updateEmployeeCourseProgress')) {
     }
 }
 
+if (!function_exists('isEmployeeCertified')) {
+    /**
+     * UNIVERSAL RULE: If an employee has passed the Induction Assessment (result = 'Passed' or Quiz_score >= 80)
+     * or has an issued certificate in user_certificates, they have 100% GRADUATED.
+     * All 10 courses are permanently completed and NO Moodle checks are ever needed for them.
+     */
+    function isEmployeeCertified(int $userId, mysqli $conn): bool {
+        if ($userId <= 0) return false;
+        static $certCache = [];
+        if (isset($certCache[$userId])) return $certCache[$userId];
+
+        // 1. Check Induction Assessment Attempts (Pillar 2)
+        $chkAtt = $conn->prepare("
+            SELECT id FROM `onboard_induction_assessment_attempts`
+            WHERE `user_id` = ? AND (`result` = 'Passed' OR `Quiz_score` >= 80)
+            LIMIT 1
+        ");
+        if ($chkAtt) {
+            $chkAtt->bind_param("i", $userId);
+            $chkAtt->execute();
+            $res = $chkAtt->get_result();
+            if ($res && $res->num_rows > 0) {
+                $chkAtt->close();
+                $certCache[$userId] = true;
+                return true;
+            }
+            $chkAtt->close();
+        }
+
+        // 2. Check user_certificates
+        $chkCert = $conn->prepare("SELECT id FROM `user_certificates` WHERE `user_id` = ? LIMIT 1");
+        if ($chkCert) {
+            $chkCert->bind_param("i", $userId);
+            $chkCert->execute();
+            $cRes = $chkCert->get_result();
+            if ($cRes && $cRes->num_rows > 0) {
+                $chkCert->close();
+                $certCache[$userId] = true;
+                return true;
+            }
+            $chkCert->close();
+        }
+
+        $certCache[$userId] = false;
+        return false;
+    }
+}
+
 if (!function_exists('getEmployeeCompletedCoursesCount')) {
     /**
      * Authoritative count of finished courses (0 to 10).
+     * If employee is certified, returns 10 immediately with zero DB query overhead.
      */
     function getEmployeeCompletedCoursesCount(int $userId, mysqli $conn): int {
         if ($userId <= 0) return 0;
+        if (isEmployeeCertified($userId, $conn)) {
+            return 10;
+        }
         ensureOnboardEmployeeCoursesTable($conn);
 
         $stmt = $conn->prepare("

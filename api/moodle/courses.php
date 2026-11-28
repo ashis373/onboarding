@@ -404,6 +404,22 @@ $serveUserCacheIfValid = function() use ($userCacheFile, &$conn, $modSettings, $
     return false;
 };
 
+// UNIVERSAL RULE: If employee is certified, all 10 courses are permanently 100% completed.
+// Skip external Moodle network bursts and serve instant cache.
+if (function_exists('isEmployeeCertified') && isEmployeeCertified((int)$user_id, $conn)) {
+    if (function_exists('ensureEmployeeCoursesInitialized')) {
+        ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+    }
+    @$conn->query("
+        UPDATE `onboard_employee_courses`
+        SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
+        WHERE `user_id` = " . (int)$user_id . " AND (`is_completed` = 0 OR `status` != 'completed')
+    ");
+    if ($serveUserCacheIfValid()) {
+        exit;
+    }
+}
+
 if (!$bypassUserCache && $serveUserCacheIfValid()) {
     exit;
 }
@@ -1875,10 +1891,11 @@ $stmt->close();
 // Sync with Single Source of Truth Pillar 1 (onboard_employee_courses)
 if (function_exists('ensureEmployeeCoursesInitialized') && $user_id > 0) {
     ensureEmployeeCoursesInitialized((int)$user_id, $conn);
+    $isUserCertified = function_exists('isEmployeeCertified') && isEmployeeCertified((int)$user_id, $conn);
     foreach ($enrichedCourses as $cEnr) {
         $cMId = (int)($cEnr['id'] ?? 0);
         if ($cMId === 3) continue; // Skip Assessment (Pillar 2)
-        $isDone = !empty($cEnr['completed']) || !empty($cEnr['is_completed']) || ($cEnr['status'] ?? '') === 'completed' || ((int)($cEnr['progress_percent'] ?? 0) === 100);
+        $isDone = $isUserCertified || !empty($cEnr['completed']) || !empty($cEnr['is_completed']) || ($cEnr['status'] ?? '') === 'completed' || ((int)($cEnr['progress_percent'] ?? 0) === 100);
         if ($isDone) {
             if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
                 markEmployeeCourseCompletedByMoodleCourseId((int)$user_id, $cMId, $conn);

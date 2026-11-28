@@ -21,6 +21,13 @@ if (!$user_id) {
 if (function_exists('ensureEmployeeCoursesInitialized')) {
     ensureEmployeeCoursesInitialized((int)$user_id, $conn);
 }
+if (function_exists('isEmployeeCertified') && isEmployeeCertified((int)$user_id, $conn)) {
+    @$conn->query("
+        UPDATE `onboard_employee_courses`
+        SET `is_completed` = 1, `status` = 'completed', `progress_percent` = 100, `completed_at` = COALESCE(`completed_at`, NOW()), `last_synced_at` = NOW()
+        WHERE `user_id` = " . (int)$user_id . " AND (`is_completed` = 0 OR `status` != 'completed')
+    ");
+}
 
 // Check if user is admin (user_role = 1 OR specific UIDs)
 $isAdmin = false;

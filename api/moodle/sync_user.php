@@ -434,8 +434,9 @@ function persistMoodleTrackingToLocalSql($conn, $userId, $enrichedCourses) {
 
             // Sync with Single Source of Truth Pillar 1: onboard_employee_courses
             $cCourseId = (int)($course['id'] ?? 0);
+            $isEmpCertified = function_exists('isEmployeeCertified') && isEmployeeCertified((int)$userId, $conn);
             if ($cCourseId > 0 && $cCourseId !== 3 && $userId > 0) {
-                if ($isCompleted) {
+                if ($isCompleted || $isEmpCertified) {
                     if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
                         markEmployeeCourseCompletedByMoodleCourseId((int)$userId, $cCourseId, $conn);
                     } else {

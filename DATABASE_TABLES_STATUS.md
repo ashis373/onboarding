@@ -10,7 +10,7 @@
 
 | # | Table Name | Live Rows | Status | Purpose (In One Line) |
 | :-: | :--- | :-: | :-: | :--- |
-| 1 | **`onboard_employee_courses`** | 450 | 🟢 Active | **Pillar 1**: All 10 SCORM courses (slides, 100% progress, time spent, completed status). |
+| 1 | **`onboard_employee_courses`** | 470 | 🟢 Active | **Pillar 1**: All 10 SCORM courses (slides, 100% progress, time spent, completed status). |
 | 2 | **`onboard_induction_assessment_attempts`** | 52 | 🟢 Active | **Pillar 2**: Induction Assessment (score, attempts #1 & #2, Passed/Failed result). |
 | 3 | **`onboard_certificate_records`** | 46 | 🟢 Active | Permanent official certificate serials (`HL-2026-XXXXX`) and issue dates. |
 | 4 | **`onboard_certificate_downloads`** | 30 | 🟢 Active | Audit log of PDF certificate downloads (who downloaded, IST date/time, IP address). |

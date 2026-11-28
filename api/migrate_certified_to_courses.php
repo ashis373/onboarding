@@ -120,7 +120,7 @@ try {
     $attRes = $conn->query("
         SELECT DISTINCT user_id
         FROM `onboard_induction_assessment_attempts`
-        WHERE result = 'Passed' OR Quiz_score >= 80 OR is_passed = 1
+        WHERE result = 'Passed' OR Quiz_score >= 80
     ");
     if ($attRes) {
         while ($r = $attRes->fetch_assoc()) {

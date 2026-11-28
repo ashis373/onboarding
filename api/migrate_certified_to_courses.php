@@ -216,8 +216,8 @@ try {
             JOIN `onboard_modules` m ON m.moodle_course_id = ec.moodle_course_id
             JOIN `onboard_module_progress` mp ON mp.user_id = ec.user_id AND mp.module_id = m.id
             SET ec.total_time = mp.total_time
-            WHERE mp.total_time IS NOT NULL 
-              AND mp.total_time != '' 
+            WHERE mp.total_time IS NOT NULL
+              AND mp.total_time != ''
               AND mp.total_time != '00:00:00'
               AND (ec.total_time IS NULL OR ec.total_time = '00:00:00')
         ");
@@ -230,8 +230,8 @@ try {
             UPDATE `onboard_employee_courses` ec
             JOIN `onboard_modules` m ON m.moodle_course_id = ec.moodle_course_id
             JOIN (
-                SELECT user_id, module_id, MAX(session_time) AS max_time 
-                FROM `onboard_module_sessions` 
+                SELECT user_id, module_id, MAX(session_time) AS max_time
+                FROM `onboard_module_sessions`
                 WHERE session_time IS NOT NULL AND session_time != '' AND session_time != '00:00:00'
                 GROUP BY user_id, module_id
             ) ms ON ms.user_id = ec.user_id AND ms.module_id = m.id

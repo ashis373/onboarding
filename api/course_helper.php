@@ -459,7 +459,7 @@ if (!function_exists('updateEmployeeCourseProgress')) {
 if (!function_exists('isEmployeeCertified')) {
     /**
      * UNIVERSAL RULE: If an employee has passed the Induction Assessment (result = 'Passed' or Quiz_score >= 80)
-     * or has an issued certificate in user_certificates, they have 100% GRADUATED.
+     * or has an issued certificate in onboard_certificate_records, they have 100% GRADUATED.
      * All 10 courses are permanently completed and NO Moodle checks are ever needed for them.
      */
     function isEmployeeCertified(int $userId, mysqli $conn): bool {

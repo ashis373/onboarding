@@ -11,13 +11,21 @@ $NEED_PDO = false;
 require_once __DIR__ . '/../db.php';
 if (file_exists(__DIR__ . '/../deadline_helper.php')) {
     require_once __DIR__ . '/../deadline_helper.php';
+    if (function_exists('ensureDeadlinesTable') && isset($conn) && ($conn instanceof mysqli)) {
+        ensureDeadlinesTable($conn);
+    }
 }
 if (file_exists(__DIR__ . '/../certificate_helper.php')) {
     require_once __DIR__ . '/../certificate_helper.php';
+    if (function_exists('ensureCertificateTables') && isset($conn) && ($conn instanceof mysqli)) {
+        ensureCertificateTables($conn);
+    }
 }
 if (file_exists(__DIR__ . '/../course_helper.php')) {
     require_once __DIR__ . '/../course_helper.php';
-    ensureOnboardEmployeeCoursesTable($conn);
+    if (function_exists('ensureOnboardEmployeeCoursesTable') && isset($conn) && ($conn instanceof mysqli)) {
+        ensureOnboardEmployeeCoursesTable($conn);
+    }
 }
 
 if (session_status() === PHP_SESSION_NONE) { 
@@ -53,6 +61,8 @@ if (!$isAdmin) {
 
 // Release session lock early to prevent blocking concurrent API requests
 session_write_close();
+
+try {
 
 // -------------------------------------------------------------
 // Request Parameters
@@ -212,67 +222,79 @@ $notEnrolled = max(0, intval($uRow['current_staff'] ?? 0) - $currentEnrolled);
 
 $completedEmployees = 0;
 if ($totalModules > 0) {
-    $compRes = $conn->query("
-        SELECT 
-            u_sub.uid AS user_id,
-            IFNULL(ec.ec_cnt, 0) AS done_cnt
-        FROM user u_sub
-        JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = u_sub.uid
-        LEFT JOIN (
-            SELECT user_id, COUNT(*) AS ec_cnt
-            FROM onboard_employee_courses
-            WHERE is_completed = 1 OR status = 'completed'
-            GROUP BY user_id
-        ) ec ON ec.user_id = u_sub.uid
-        WHERE $empStatusCond
-        HAVING done_cnt >= $totalModules
-    ");
-    if ($compRes) {
-        $completedEmployees = $compRes->num_rows;
+    try {
+        $compRes = $conn->query("
+            SELECT COUNT(*) AS cnt FROM (
+                SELECT ec.user_id
+                FROM onboard_employee_courses ec
+                JOIN user u ON u.uid = ec.user_id AND $empStatusCond
+                JOIN onboard_moodle_users m_usr ON m_usr.hexa_uid = u.uid
+                WHERE ec.is_completed = 1 OR ec.status = 'completed'
+                GROUP BY ec.user_id
+                HAVING COUNT(*) >= $totalModules
+            ) t
+        ");
+        if ($compRes && $cRow = $compRes->fetch_assoc()) {
+            $completedEmployees = intval($cRow['cnt']);
+        }
+    } catch (\Throwable $e) {
+        $completedEmployees = 0;
     }
 }
 
 // Additional KPI Metrics for Unified Dashboard
 $certifiedEmployees = 0;
-$certRes = $conn->query("
-    SELECT COUNT(DISTINCT a.user_id) AS cnt 
-    FROM onboard_induction_assessment_attempts a
-    JOIN user u ON u.uid = a.user_id AND $empStatusCond
-    WHERE a.result = 'Passed'
-");
-if ($certRes && $cRow = $certRes->fetch_assoc()) {
-    $certifiedEmployees = intval($cRow['cnt']);
+try {
+    $certRes = $conn->query("
+        SELECT COUNT(DISTINCT a.user_id) AS cnt 
+        FROM onboard_induction_assessment_attempts a
+        JOIN user u ON u.uid = a.user_id AND $empStatusCond
+        WHERE a.result = 'Passed' OR a.Quiz_score >= 80
+    ");
+    if ($certRes && $cRow = $certRes->fetch_assoc()) {
+        $certifiedEmployees = intval($cRow['cnt']);
+    }
+} catch (\Throwable $e) {
+    $certifiedEmployees = 0;
 }
 
 $lockedEmployees = 0;
-$lockedRes = $conn->query("
-    SELECT COUNT(DISTINCT d.user_id) AS cnt
-    FROM onboard_employee_deadlines d
-    JOIN user u ON u.uid = d.user_id AND $empStatusCond
-    LEFT JOIN (
-        SELECT user_id, 1 AS passed 
-        FROM onboard_induction_assessment_attempts 
-        WHERE result = 'Passed' 
-        GROUP BY user_id
-    ) a ON a.user_id = d.user_id
-    WHERE a.passed IS NULL
-      AND (
-        (d.extended_deadline IS NOT NULL AND d.extended_deadline < NOW())
-        OR (d.extended_deadline IS NULL AND d.deadline_date < NOW())
-      )
-");
-if ($lockedRes && $lRow = $lockedRes->fetch_assoc()) {
-    $lockedEmployees = intval($lRow['cnt']);
+try {
+    $lockedRes = $conn->query("
+        SELECT COUNT(DISTINCT d.user_id) AS cnt
+        FROM onboard_employee_deadlines d
+        JOIN user u ON u.uid = d.user_id AND $empStatusCond
+        LEFT JOIN (
+            SELECT user_id, 1 AS passed 
+            FROM onboard_induction_assessment_attempts 
+            WHERE result = 'Passed' OR Quiz_score >= 80
+            GROUP BY user_id
+        ) a ON a.user_id = d.user_id
+        WHERE a.passed IS NULL
+          AND (
+            (d.extended_deadline IS NOT NULL AND d.extended_deadline < NOW())
+            OR (d.extended_deadline IS NULL AND d.deadline_date < NOW())
+          )
+    ");
+    if ($lockedRes && $lRow = $lockedRes->fetch_assoc()) {
+        $lockedEmployees = intval($lRow['cnt']);
+    }
+} catch (\Throwable $e) {
+    $lockedEmployees = 0;
 }
 
 $downloadedEmployees = 0;
-$dlRes = $conn->query("
-    SELECT COUNT(DISTINCT dl.user_id) AS cnt 
-    FROM onboard_certificate_downloads dl
-    JOIN user u ON u.uid = dl.user_id AND $empStatusCond
-");
-if ($dlRes && $dlRow = $dlRes->fetch_assoc()) {
-    $downloadedEmployees = intval($dlRow['cnt']);
+try {
+    $dlRes = $conn->query("
+        SELECT COUNT(DISTINCT dl.user_id) AS cnt 
+        FROM onboard_certificate_downloads dl
+        JOIN user u ON u.uid = dl.user_id AND $empStatusCond
+    ");
+    if ($dlRes && $dlRow = $dlRes->fetch_assoc()) {
+        $downloadedEmployees = intval($dlRow['cnt']);
+    }
+} catch (\Throwable $e) {
+    $downloadedEmployees = 0;
 }
 
 // Sub-breakdown for Deadline Locked employees (Courses done vs incomplete, assessment attempted vs never)
@@ -297,16 +319,10 @@ try {
             SELECT user_id FROM onboard_induction_assessment_attempts WHERE result = 'Passed' OR Quiz_score >= 80 GROUP BY user_id
         ) p ON p.user_id = d.user_id
         LEFT JOIN (
-            SELECT 
-                u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, 0) AS done_cnt
-            FROM user u_sub
-            LEFT JOIN (
-                SELECT user_id, COUNT(*) AS ec_cnt 
-                FROM onboard_employee_courses 
-                WHERE (is_completed = 1 OR status = 'completed') 
-                GROUP BY user_id
-            ) ec ON ec.user_id = u_sub.uid
+            SELECT user_id, COUNT(*) AS done_cnt 
+            FROM onboard_employee_courses 
+            WHERE (is_completed = 1 OR status = 'completed') 
+            GROUP BY user_id
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
             SELECT DISTINCT user_id FROM onboard_induction_assessment_attempts
@@ -349,16 +365,10 @@ try {
         FROM onboard_moodle_users m
         JOIN user u ON u.uid = m.hexa_uid AND $empStatusCond
         LEFT JOIN (
-            SELECT 
-                u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, 0) AS done_cnt
-            FROM user u_sub
-            LEFT JOIN (
-                SELECT user_id, COUNT(*) AS ec_cnt 
-                FROM onboard_employee_courses 
-                WHERE (is_completed = 1 OR status = 'completed') 
-                GROUP BY user_id
-            ) ec ON ec.user_id = u_sub.uid
+            SELECT user_id, COUNT(*) AS done_cnt 
+            FROM onboard_employee_courses 
+            WHERE (is_completed = 1 OR status = 'completed') 
+            GROUP BY user_id
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
             SELECT user_id FROM onboard_induction_assessment_attempts WHERE result = 'Passed' OR Quiz_score >= 80 GROUP BY user_id
@@ -395,16 +405,10 @@ try {
         FROM onboard_moodle_users m
         JOIN user u ON u.uid = m.hexa_uid AND $empStatusCond
         INNER JOIN (
-            SELECT 
-                u_sub.uid AS user_id,
-                IFNULL(ec.ec_cnt, 0) AS done_cnt
-            FROM user u_sub
-            LEFT JOIN (
-                SELECT user_id, COUNT(*) AS ec_cnt 
-                FROM onboard_employee_courses 
-                WHERE (is_completed = 1 OR status = 'completed') 
-                GROUP BY user_id
-            ) ec ON ec.user_id = u_sub.uid
+            SELECT user_id, COUNT(*) AS done_cnt 
+            FROM onboard_employee_courses 
+            WHERE (is_completed = 1 OR status = 'completed') 
+            GROUP BY user_id
             HAVING done_cnt >= $totalModules
         ) prg ON prg.user_id = u.uid
         LEFT JOIN (
@@ -551,23 +555,17 @@ $fromAndJoins = "
     LEFT JOIN department d ON d.id = u.department
     LEFT JOIN onboard_moodle_users m ON m.hexa_uid = u.uid
     LEFT JOIN (
-        SELECT 
-            u_sub.uid AS user_id,
-            IFNULL(ec.ec_cnt, 0) AS done_cnt
-        FROM user u_sub
-        LEFT JOIN (
-            SELECT user_id, COUNT(*) AS ec_cnt 
-            FROM onboard_employee_courses 
-            WHERE (is_completed = 1 OR status = 'completed') 
-            GROUP BY user_id
-        ) ec ON ec.user_id = u_sub.uid
-    ) prg ON (prg.user_id = u.uid OR (m.hexa_uid IS NOT NULL AND prg.user_id = m.hexa_uid))
+        SELECT user_id, COUNT(*) AS done_cnt 
+        FROM onboard_employee_courses 
+        WHERE (is_completed = 1 OR status = 'completed') 
+        GROUP BY user_id
+    ) prg ON prg.user_id = u.uid
     LEFT JOIN (
         SELECT user_id, 1 AS has_started
         FROM onboard_employee_courses
         WHERE is_completed = 1 OR status != 'not_started' OR progress_percent > 0
         GROUP BY user_id
-    ) act ON (act.user_id = u.uid OR (m.hexa_uid IS NOT NULL AND act.user_id = m.hexa_uid))
+    ) act ON act.user_id = u.uid
 ";
 
 // -------------------------------------------------------------
@@ -866,45 +864,71 @@ foreach ($rawRows as $r) {
     ];
 }
 
-echo json_encode([
-    'success' => true,
-    'employees' => $rows,
-    'pagination' => [
-        'page' => $page,
-        'limit' => $limit,
-        'total' => $totalMatching,
-        'totalPages' => $totalPages,
-        'hasPrev' => $page > 1,
-        'hasNext' => $page < $totalPages
-    ],
-    'summary' => [
-        'totalStaff' => $totalStaff,
-        'moodleEnrolled' => $moodleEnrolled,
-        'notEnrolled' => $notEnrolled,
-        'completed' => $completedEmployees,
-        'certified' => $certifiedEmployees,
-        'deadlineLocked' => $lockedEmployees,
-        'certificatesDownloaded' => $downloadedEmployees,
-        'enrolledBreakdown' => $enrolledBreakdown,
-        'completedBreakdown' => $completedBreakdown,
-        'lockedBreakdown' => $lockedBreakdown,
-        'departmentBreakdown' => $deptBreakdown,
-        'currentEnrolled' => $currentEnrolled,
-        'exEnrolled' => $exEnrolled,
-        'empType' => $empType
-    ],
-    'activeFilters' => [
-        'q' => $search,
-        'dept' => $deptFilter,
-        'status' => $statusFilter,
-        'compRange' => $compRange,
-        'compMin' => $compMin,
-        'compMax' => $compMax
-    ],
-    'totalModules' => $totalModules,
-    'totalEmployees' => $totalStaff,
-    'totalMoodleEnrolled' => $moodleEnrolled
-], JSON_UNESCAPED_SLASHES);
+    echo json_encode([
+        'success' => true,
+        'employees' => $rows,
+        'pagination' => [
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $totalMatching,
+            'totalPages' => $totalPages,
+            'hasPrev' => $page > 1,
+            'hasNext' => $page < $totalPages
+        ],
+        'summary' => [
+            'totalStaff' => $totalStaff,
+            'moodleEnrolled' => $moodleEnrolled,
+            'notEnrolled' => $notEnrolled,
+            'completed' => $completedEmployees,
+            'certified' => $certifiedEmployees,
+            'deadlineLocked' => $lockedEmployees,
+            'certificatesDownloaded' => $downloadedEmployees,
+            'enrolledBreakdown' => $enrolledBreakdown,
+            'completedBreakdown' => $completedBreakdown,
+            'lockedBreakdown' => $lockedBreakdown,
+            'departmentBreakdown' => $deptBreakdown,
+            'currentEnrolled' => $currentEnrolled,
+            'exEnrolled' => $exEnrolled,
+            'empType' => $empType
+        ],
+        'activeFilters' => [
+            'q' => $search,
+            'dept' => $deptFilter,
+            'status' => $statusFilter,
+            'compRange' => $compRange,
+            'compMin' => $compMin,
+            'compMax' => $compMax
+        ],
+        'totalModules' => $totalModules,
+        'totalEmployees' => $totalStaff,
+        'totalMoodleEnrolled' => $moodleEnrolled
+    ], JSON_UNESCAPED_SLASHES);
+
+} catch (\Throwable $e) {
+    http_response_code(200);
+    echo json_encode([
+        'success' => false,
+        'error' => $e->getMessage(),
+        'employees' => [],
+        'pagination' => [
+            'page' => 1,
+            'limit' => 10,
+            'total' => 0,
+            'totalPages' => 1,
+            'hasPrev' => false,
+            'hasNext' => false
+        ],
+        'summary' => [
+            'totalStaff' => 0,
+            'moodleEnrolled' => 0,
+            'notEnrolled' => 0,
+            'completed' => 0,
+            'certified' => 0,
+            'deadlineLocked' => 0,
+            'certificatesDownloaded' => 0
+        ]
+    ], JSON_UNESCAPED_SLASHES);
+}
 
 $conn->close();
 ?>

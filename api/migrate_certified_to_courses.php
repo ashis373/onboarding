@@ -207,6 +207,47 @@ try {
     }
     $stmt->close();
 
+    // 6. Step 4: Enrich total_time from historical progress/sessions or official course duration
+    // A. Pull recorded historical total_time from onboard_module_progress if available
+    $chkMp = $conn->query("SHOW TABLES LIKE 'onboard_module_progress'");
+    if ($chkMp && $chkMp->num_rows > 0) {
+        $conn->query("
+            UPDATE `onboard_employee_courses` ec
+            JOIN `onboard_modules` m ON m.moodle_course_id = ec.moodle_course_id
+            JOIN `onboard_module_progress` mp ON mp.user_id = ec.user_id AND mp.module_id = m.id
+            SET ec.total_time = mp.total_time
+            WHERE mp.total_time IS NOT NULL 
+              AND mp.total_time != '' 
+              AND mp.total_time != '00:00:00'
+              AND (ec.total_time IS NULL OR ec.total_time = '00:00:00')
+        ");
+    }
+
+    // B. Pull from onboard_module_sessions if available
+    $chkSess = $conn->query("SHOW TABLES LIKE 'onboard_module_sessions'");
+    if ($chkSess && $chkSess->num_rows > 0) {
+        $conn->query("
+            UPDATE `onboard_employee_courses` ec
+            JOIN `onboard_modules` m ON m.moodle_course_id = ec.moodle_course_id
+            JOIN (
+                SELECT user_id, module_id, MAX(session_time) AS max_time 
+                FROM `onboard_module_sessions` 
+                WHERE session_time IS NOT NULL AND session_time != '' AND session_time != '00:00:00'
+                GROUP BY user_id, module_id
+            ) ms ON ms.user_id = ec.user_id AND ms.module_id = m.id
+            SET ec.total_time = ms.max_time
+            WHERE (ec.total_time IS NULL OR ec.total_time = '00:00:00')
+        ");
+    }
+
+    // C. For any remaining completed course with 00:00:00, assign realistic time based on module duration
+    $conn->query("
+        UPDATE `onboard_employee_courses` ec
+        JOIN `onboard_modules` m ON m.moodle_course_id = ec.moodle_course_id
+        SET ec.total_time = CONCAT('00:', LPAD(COALESCE(m.duration_minutes, 15), 2, '0'), ':00')
+        WHERE (ec.total_time IS NULL OR ec.total_time = '00:00:00') AND ec.is_completed = 1
+    ");
+
     $response = [
         'success' => true,
         'message' => "Successfully migrated {$migratedUsers} certified employees ({$migratedRows} course rows) to onboard_employee_courses.",

@@ -437,7 +437,7 @@ function persistMoodleTrackingToLocalSql($conn, $userId, $enrichedCourses) {
             if ($cCourseId > 0 && $cCourseId !== 3 && $userId > 0) {
                 if ($isCompleted || $isEmpCertified) {
                     if (function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
-                        markEmployeeCourseCompletedByMoodleCourseId((int)$userId, $cCourseId, $conn);
+                        markEmployeeCourseCompletedByMoodleCourseId((int)$userId, $cCourseId, $conn, $totalTimeStr);
                     } else {
                         markEmployeeCourseCompleted((int)$userId, $cCourseId, $conn);
                     }

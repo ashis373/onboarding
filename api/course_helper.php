@@ -280,8 +280,10 @@ if (!function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
     /**
      * Marks a course completed for an employee strictly by moodle_course_id.
      * Guaranteed single-row update; prevents ID collision with course_order (Finding C-1).
+     * Synchronizes status = 'completed', is_completed = 1, progress = 100%, slides_viewed = total_slides,
+     * and persists cmi.core.total_time.
      */
-    function markEmployeeCourseCompletedByMoodleCourseId(int $userId, int $moodleCourseId, mysqli $conn): bool {
+    function markEmployeeCourseCompletedByMoodleCourseId(int $userId, int $moodleCourseId, mysqli $conn, ?string $totalTime = null): bool {
         if ($userId <= 0 || $moodleCourseId <= 0) return false;
         ensureEmployeeCoursesInitialized($userId, $conn);
 
@@ -290,6 +292,8 @@ if (!function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
             SET `is_completed` = 1,
                 `status` = 'completed',
                 `progress_percent` = 100,
+                `slides_viewed` = `total_slides`,
+                `total_time` = COALESCE(?, `total_time`),
                 `completed_at` = COALESCE(`completed_at`, NOW()),
                 `last_synced_at` = NOW()
             WHERE `user_id` = ? AND `moodle_course_id` = ?
@@ -297,7 +301,7 @@ if (!function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
 
         if (!$stmt) return false;
 
-        $stmt->bind_param("ii", $userId, $moodleCourseId);
+        $stmt->bind_param("sii", $totalTime, $userId, $moodleCourseId);
         $res = $stmt->execute();
         $stmt->close();
 
@@ -310,8 +314,10 @@ if (!function_exists('markEmployeeCourseCompletedByOrder')) {
     /**
      * Marks a course completed for an employee strictly by course_order (1 to 10).
      * Guaranteed single-row update; prevents ID collision with moodle_course_id (Finding C-1).
+     * Synchronizes status = 'completed', is_completed = 1, progress = 100%, slides_viewed = total_slides,
+     * and persists cmi.core.total_time.
      */
-    function markEmployeeCourseCompletedByOrder(int $userId, int $courseOrder, mysqli $conn): bool {
+    function markEmployeeCourseCompletedByOrder(int $userId, int $courseOrder, mysqli $conn, ?string $totalTime = null): bool {
         if ($userId <= 0 || $courseOrder <= 0) return false;
         ensureEmployeeCoursesInitialized($userId, $conn);
 
@@ -320,6 +326,8 @@ if (!function_exists('markEmployeeCourseCompletedByOrder')) {
             SET `is_completed` = 1,
                 `status` = 'completed',
                 `progress_percent` = 100,
+                `slides_viewed` = `total_slides`,
+                `total_time` = COALESCE(?, `total_time`),
                 `completed_at` = COALESCE(`completed_at`, NOW()),
                 `last_synced_at` = NOW()
             WHERE `user_id` = ? AND `course_order` = ?
@@ -327,7 +335,7 @@ if (!function_exists('markEmployeeCourseCompletedByOrder')) {
 
         if (!$stmt) return false;
 
-        $stmt->bind_param("ii", $userId, $courseOrder);
+        $stmt->bind_param("sii", $totalTime, $userId, $courseOrder);
         $res = $stmt->execute();
         $stmt->close();
 

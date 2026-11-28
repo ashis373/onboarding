@@ -90,10 +90,11 @@ foreach ($uidsList as $uid) {
         $totSlides = (int)($course['total_slides'] ?? 10);
         $slidesViewed = $totSlides;
 
-        $stmt->bind_param("iiisi", $uid, $cOrder, $mId, $cName, $slidesViewed);
+        $stmt->bind_param("iiisii", $uid, $cOrder, $mId, $cName, $slidesViewed, $totSlides);
         if ($stmt->execute()) {
             $migratedRows++;
         } else {
+            error_log("Migration statement error for user {$uid}, course {$cOrder}: " . $stmt->error);
             $userSuccess = false;
         }
     }

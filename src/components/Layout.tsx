@@ -125,8 +125,7 @@ export const Layout = ({
     try {
       await apiGet(`/auth/logout.php`);
     } catch { }
-    const returnUrl = encodeURIComponent(`${corhisBase}/onboard/`);
-    window.location.href = `${corhisBase}/login?return=${returnUrl}`;
+    window.location.href = `${corhisBase}/auth/`;
   };
 
   return (

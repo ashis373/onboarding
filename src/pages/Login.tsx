@@ -14,8 +14,7 @@ const Login = () => {
     if (user) {
       window.location.replace(`${corhisBase}/onboard/dashboard`);
     } else {
-      const returnUrl = encodeURIComponent(`${corhisBase}/onboard/dashboard`);
-      window.location.replace(`${corhisBase}/login?return=${returnUrl}`);
+      window.location.replace(`${corhisBase}/auth/`);
     }
   }, [user, loading, corhisBase]);
 
@@ -38,9 +37,9 @@ const Login = () => {
             <div className="flex justify-center">
               <div className="w-8 h-8 rounded-full border-3 border-slate-200 border-t-emerald-600 animate-spin" />
             </div>
-            <p className="text-sm text-slate-600">Redirecting to Timesheet Login...</p>
+            <p className="text-sm text-slate-600">Redirecting to CorHis Login...</p>
             <Button asChild className="w-full">
-              <a href={`${corhisBase}/login?return=${encodeURIComponent(`${corhisBase}/onboard/dashboard`)}`}>Click here if not redirected automatically</a>
+              <a href={`${corhisBase}/auth/`}>Click here if not redirected automatically</a>
             </Button>
           </div>
         </CardContent>

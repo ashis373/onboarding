@@ -11,8 +11,7 @@ export default function HomeRedirect() {
     if (user) {
       window.location.replace(`${corhisBase}/onboard/dashboard`);
     } else {
-      const returnUrl = encodeURIComponent(window.location.href);
-      window.location.replace(`${corhisBase}/login?return=${returnUrl}`);
+      window.location.replace(`${corhisBase}/auth/`);
     }
   }, [user, loading, corhisBase]);
 

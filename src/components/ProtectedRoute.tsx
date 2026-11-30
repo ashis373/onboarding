@@ -22,9 +22,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   if (!user) {
     const isLocalCorHis = typeof window !== 'undefined' && window.location.pathname.startsWith('/internal/corhis');
     const corhisBase = isLocalCorHis ? '/internal/corhis' : '';
-    const currentPath = window.location.pathname + window.location.search + window.location.hash;
-    const returnUrl = encodeURIComponent(currentPath || `${corhisBase}/onboard/`);
-    window.location.href = `${corhisBase}/login?return=${returnUrl}`;
+    window.location.href = `${corhisBase}/auth/`;
     return null;
   }
 

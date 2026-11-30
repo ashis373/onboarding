@@ -1913,7 +1913,7 @@ foreach ($enrichedCourses as $c) {
                 $m['current_slide'] = $mTot;
                 $m['total_slides'] = $mTot;
             }
-            if (((int)($c['id'] ?? 0) === 3 || !empty($m['is_assessment'])) && !empty($userAssessmentAttempts)) {
+            if ((int)($c['id'] ?? 0) === 3 || !empty($m['is_assessment'])) {
                 $m['attempts'] = $assessmentAttemptCount;
                 $m['attempts_history'] = $userAssessmentAttempts;
                 $m['score'] = $assessmentLatestScore;
@@ -1924,8 +1924,15 @@ foreach ($enrichedCourses as $c) {
                 } elseif ($assessmentIsLockedByAttempt) {
                     $m['status'] = 'locked';
                     $m['is_locked'] = true;
-                } else {
+                    $m['progress_percent'] = 0;
+                } elseif ($assessmentAttemptCount > 0) {
                     $m['status'] = 'failed';
+                    $m['is_completed'] = false;
+                    $m['progress_percent'] = 0;
+                } else {
+                    $m['status'] = 'available';
+                    $m['is_completed'] = false;
+                    $m['progress_percent'] = 0;
                 }
             }
             $cleanModules[] = $m;
@@ -1945,7 +1952,7 @@ foreach ($enrichedCourses as $c) {
                 $sc['current_slide'] = $scTot;
                 $sc['total_slides'] = $scTot;
             }
-            if (((int)($c['id'] ?? 0) === 3 || !empty($sc['is_assessment'])) && !empty($userAssessmentAttempts)) {
+            if ((int)($c['id'] ?? 0) === 3 || !empty($sc['is_assessment'])) {
                 $sc['attempts'] = $assessmentAttemptCount;
                 $sc['attempts_history'] = $userAssessmentAttempts;
                 $sc['score'] = $assessmentLatestScore;
@@ -1956,8 +1963,15 @@ foreach ($enrichedCourses as $c) {
                 } elseif ($assessmentIsLockedByAttempt) {
                     $sc['status'] = 'locked';
                     $sc['is_locked'] = true;
-                } else {
+                    $sc['progress_percent'] = 0;
+                } elseif ($assessmentAttemptCount > 0) {
                     $sc['status'] = 'failed';
+                    $sc['is_completed'] = false;
+                    $sc['progress_percent'] = 0;
+                } else {
+                    $sc['status'] = 'available';
+                    $sc['is_completed'] = false;
+                    $sc['progress_percent'] = 0;
                 }
             }
             $cleanScorms[] = $sc;
@@ -2013,10 +2027,10 @@ foreach ($enrichedCourses as $c) {
         'displayname' => $c['displayname'] ?? ($c['fullname'] ?? ''),
         'summary' => $c['summary'] ?? '',
         'course_image' => $c['course_image'] ?? '',
-        'progress_percent' => $isDoneCourse ? 100 : (int)($c['progress_percent'] ?? 0),
-        'completed' => $isDoneCourse,
-        'is_completed' => $isDoneCourse,
-        'status' => $isDoneCourse ? 'completed' : ($c['status'] ?? 'available'),
+        'progress_percent' => ((int)($c['id'] ?? 0) === 3) ? ($assessmentIsCompleted ? 100 : 0) : ($isDoneCourse ? 100 : (int)($c['progress_percent'] ?? 0)),
+        'completed' => ((int)($c['id'] ?? 0) === 3) ? $assessmentIsCompleted : $isDoneCourse,
+        'is_completed' => ((int)($c['id'] ?? 0) === 3) ? $assessmentIsCompleted : $isDoneCourse,
+        'status' => ((int)($c['id'] ?? 0) === 3) ? ($assessmentIsCompleted ? 'completed' : ($assessmentIsLockedByAttempt ? 'locked' : ($assessmentAttemptCount > 0 ? 'failed' : 'available'))) : ($isDoneCourse ? 'completed' : ($c['status'] ?? 'available')),
         'completed_modules_count' => $compModsCount,
         'total_modules_count' => $totModsCount,
         'total_scorms' => (int)($c['total_scorms'] ?? 0),

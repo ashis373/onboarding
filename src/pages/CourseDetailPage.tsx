@@ -137,7 +137,7 @@ export const CourseDetailPage = () => {
             )
           );
 
-          const inProgress = !isDone && !isFailed && (
+          const inProgress = !isAssess && !isDone && !isFailed && (
             m.is_in_progress ||
             m.status === 'in_progress' ||
             m.status === 'incomplete' ||
@@ -190,7 +190,7 @@ export const CourseDetailPage = () => {
             last_played_at: m.last_played_at || m.timemodified || null,
             current_slide: currentSlideVal,
             total_slides: totalSlidesCount,
-            progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (m.progress_percent !== undefined && m.progress_percent !== null && Number(m.progress_percent) > 0 ? Number(m.progress_percent) : (inProgress ? 35 : 0))),
+            progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (isAssess ? 0 : (m.progress_percent !== undefined && m.progress_percent !== null ? Number(m.progress_percent) : 0))),
             course_id: courseIdNum,
             course_fullname: decodeCourseTitle(c.fullname || 'HexaLearn Onboarding'),
             course_image: m.course_image || courseImage,
@@ -222,7 +222,7 @@ export const CourseDetailPage = () => {
             )
           );
 
-          const inProgress = !isDone && !isFailed && (
+          const inProgress = !isAssess && !isDone && !isFailed && (
             sc.status === 'in_progress' ||
             sc.status === 'incomplete' ||
             sc.status === 'browsed' ||
@@ -272,7 +272,7 @@ export const CourseDetailPage = () => {
             last_played_at: sc.last_played_at || sc.timemodified || null,
             current_slide: currentSlideVal,
             total_slides: totalSlidesCount,
-            progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (sc.progress_percent !== undefined && sc.progress_percent !== null && Number(sc.progress_percent) > 0 ? Number(sc.progress_percent) : (inProgress ? 35 : 0))),
+            progress_percent: (statusVal === 'available' || statusVal === 'not_started') ? 0 : (isDone ? 100 : (isAssess ? 0 : (sc.progress_percent !== undefined && sc.progress_percent !== null ? Number(sc.progress_percent) : 0))),
             course_id: courseIdNum,
             course_fullname: decodeCourseTitle(c.fullname || 'HexaLearn Onboarding'),
             course_image: sc.course_image || courseImage,
@@ -288,7 +288,7 @@ export const CourseDetailPage = () => {
           c.fullname?.toLowerCase().includes('quiz')
         );
         const isDone = Boolean(isCourseCompleted || c.completed || Number(c.progress_percent) === 100);
-        const inProgress = !isDone && Number(c.progress_percent) > 0;
+        const inProgress = !isAssess && !isDone && Number(c.progress_percent) > 0;
         const statusVal = isDone ? 'completed' : inProgress ? 'in_progress' : 'available';
         const targetUrl = `${API_BASE}/moodle/launch.php?courseid=${courseIdNum}`;
         const totalSlidesCount = 10;
@@ -321,7 +321,7 @@ export const CourseDetailPage = () => {
           last_played_at: null,
           current_slide: currentSlideVal,
           total_slides: totalSlidesCount,
-          progress_percent: isDone ? 100 : (Number(c.progress_percent) > 0 ? Number(c.progress_percent) : 0),
+          progress_percent: isAssess ? (isDone ? 100 : 0) : (isDone ? 100 : (Number(c.progress_percent) > 0 ? Number(c.progress_percent) : 0)),
           course_id: courseIdNum,
           course_fullname: decodeCourseTitle(c.fullname || 'HexaLearn Onboarding'),
           course_image: courseImage,

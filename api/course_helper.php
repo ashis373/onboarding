@@ -159,11 +159,15 @@ if (!function_exists('ensureOnboardEmployeeCoursesTable')) {
 
         $res = $conn->query($sql);
         if ($res) {
-            // Check for slides columns idempotently
+            // Check for slides columns idempotently with explicit error checking
             $colChk = $conn->query("SHOW COLUMNS FROM `onboard_employee_courses` LIKE 'total_slides'");
             if ($colChk && $colChk->num_rows === 0) {
-                @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `slides_viewed` INT DEFAULT 0 AFTER `is_completed`");
-                @$conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `total_slides` INT DEFAULT 10 AFTER `slides_viewed`");
+                $alt1 = $conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `slides_viewed` INT DEFAULT 0 AFTER `is_completed`");
+                $alt2 = $conn->query("ALTER TABLE `onboard_employee_courses` ADD COLUMN `total_slides` INT DEFAULT 10 AFTER `slides_viewed`");
+                if (!$alt1 || !$alt2) {
+                    error_log("Failed to alter onboard_employee_courses: " . $conn->error);
+                    return false;
+                }
             }
             $checked = true;
             return true;
@@ -176,10 +180,14 @@ if (!function_exists('ensureEmployeeCoursesInitialized')) {
     /**
      * Initializes the 10 rows for an employee in onboard_employee_courses.
      * If rows already exist, skips them cleanly due to INSERT IGNORE.
+     * Strictly verifies that each INSERT succeeds and all 10 rows exist.
      */
     function ensureEmployeeCoursesInitialized(int $userId, mysqli $conn): bool {
         if ($userId <= 0) return false;
-        ensureOnboardEmployeeCoursesTable($conn);
+        if (!ensureOnboardEmployeeCoursesTable($conn)) {
+            error_log("ensureOnboardEmployeeCoursesTable failed in ensureEmployeeCoursesInitialized for UID {$userId}");
+            return false;
+        }
 
         $curriculum = getStandardCurriculumCourses();
         $stmt = $conn->prepare("
@@ -188,18 +196,30 @@ if (!function_exists('ensureEmployeeCoursesInitialized')) {
             VALUES (?, ?, ?, ?, 'not_started', 0, 0, 0, ?)
         ");
 
-        if (!$stmt) return false;
+        if (!$stmt) {
+            error_log("Failed to prepare statement in ensureEmployeeCoursesInitialized: " . $conn->error);
+            return false;
+        }
 
+        $allSuccess = true;
         foreach ($curriculum as $order => $course) {
             $cOrder = (int)$order;
             $mId = (int)$course['moodle_course_id'];
             $name = (string)$course['title'];
             $totSlides = (int)($course['total_slides'] ?? 10);
             $stmt->bind_param("iiisi", $userId, $cOrder, $mId, $name, $totSlides);
-            $stmt->execute();
+            if (!$stmt->execute()) {
+                $allSuccess = false;
+                error_log("Failed to execute INSERT for user {$userId}, course order {$cOrder}: " . $stmt->error);
+            }
         }
         $stmt->close();
-        return true;
+
+        // Verify that all 10 rows exist in onboard_employee_courses
+        $chkCount = $conn->query("SELECT COUNT(*) AS cnt FROM `onboard_employee_courses` WHERE `user_id` = " . (int)$userId);
+        $rowCount = ($chkCount && $cRow = $chkCount->fetch_assoc()) ? (int)$cRow['cnt'] : 0;
+
+        return ($allSuccess && $rowCount >= 10);
     }
 }
 
@@ -303,10 +323,39 @@ if (!function_exists('markEmployeeCourseCompletedByMoodleCourseId')) {
 
         $stmt->bind_param("sii", $totalTime, $userId, $moodleCourseId);
         $res = $stmt->execute();
+        $affected = $stmt->affected_rows;
         $stmt->close();
 
+        // Verify that the row was actually found and updated
+        if ($res && $affected === 0) {
+            $chkRow = $conn->query("SELECT id, is_completed, status FROM `onboard_employee_courses` WHERE `user_id` = {$userId} AND `moodle_course_id` = {$moodleCourseId} LIMIT 1");
+            if (!$chkRow || $chkRow->num_rows === 0) {
+                // Row missing; auto-initialize and retry update
+                ensureEmployeeCoursesInitialized($userId, $conn);
+                $retryStmt = $conn->prepare("
+                    UPDATE `onboard_employee_courses`
+                    SET `is_completed` = 1,
+                        `status` = 'completed',
+                        `progress_percent` = 100,
+                        `slides_viewed` = `total_slides`,
+                        `total_time` = COALESCE(?, `total_time`),
+                        `completed_at` = COALESCE(`completed_at`, NOW()),
+                        `last_synced_at` = NOW()
+                    WHERE `user_id` = ? AND `moodle_course_id` = ?
+                ");
+                if ($retryStmt) {
+                    $retryStmt->bind_param("sii", $totalTime, $userId, $moodleCourseId);
+                    $res = $retryStmt->execute();
+                    $retryStmt->close();
+                }
+            } else {
+                $rData = $chkRow->fetch_assoc();
+                $res = ((int)$rData['is_completed'] === 1 || $rData['status'] === 'completed');
+            }
+        }
+
         purgeEmployeeCourseCache($userId);
-        return $res;
+        return (bool)$res;
     }
 }
 
@@ -337,10 +386,39 @@ if (!function_exists('markEmployeeCourseCompletedByOrder')) {
 
         $stmt->bind_param("sii", $totalTime, $userId, $courseOrder);
         $res = $stmt->execute();
+        $affected = $stmt->affected_rows;
         $stmt->close();
 
+        // Verify that the row was actually found and updated
+        if ($res && $affected === 0) {
+            $chkRow = $conn->query("SELECT id, is_completed, status FROM `onboard_employee_courses` WHERE `user_id` = {$userId} AND `course_order` = {$courseOrder} LIMIT 1");
+            if (!$chkRow || $chkRow->num_rows === 0) {
+                // Row missing; auto-initialize and retry update
+                ensureEmployeeCoursesInitialized($userId, $conn);
+                $retryStmt = $conn->prepare("
+                    UPDATE `onboard_employee_courses`
+                    SET `is_completed` = 1,
+                        `status` = 'completed',
+                        `progress_percent` = 100,
+                        `slides_viewed` = `total_slides`,
+                        `total_time` = COALESCE(?, `total_time`),
+                        `completed_at` = COALESCE(`completed_at`, NOW()),
+                        `last_synced_at` = NOW()
+                    WHERE `user_id` = ? AND `course_order` = ?
+                ");
+                if ($retryStmt) {
+                    $retryStmt->bind_param("sii", $totalTime, $userId, $courseOrder);
+                    $res = $retryStmt->execute();
+                    $retryStmt->close();
+                }
+            } else {
+                $rData = $chkRow->fetch_assoc();
+                $res = ((int)$rData['is_completed'] === 1 || $rData['status'] === 'completed');
+            }
+        }
+
         purgeEmployeeCourseCache($userId);
-        return $res;
+        return (bool)$res;
     }
 }
 

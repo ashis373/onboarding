@@ -31,17 +31,29 @@ $targetUid = isset($_GET['uid']) ? (int)$_GET['uid'] : 205;
 if ($targetUid <= 0) $targetUid = 205;
 
 try {
-    // 1. Reset Courses 9 and 10 in onboard_employee_courses
+    // 1. Reset Courses 9 and 10 in onboard_employee_courses (clear bookmarks & progress completely)
     $updCourses = $conn->query("
         UPDATE `onboard_employee_courses` 
         SET `status` = 'not_started', 
             `progress_percent` = 0, 
             `is_completed` = 0, 
             `slides_viewed` = 0, 
+            `lesson_location` = NULL,
+            `suspend_data` = NULL,
             `total_time` = '00:00:00', 
             `completed_at` = NULL, 
             `last_synced_at` = NOW() 
         WHERE `user_id` = {$targetUid} AND `course_order` IN (9, 10)
+    ");
+
+    // 1.1 Ensure Courses 1 to 8 are cleanly preserved as 100% completed
+    $conn->query("
+        UPDATE `onboard_employee_courses`
+        SET `status` = 'completed',
+            `progress_percent` = 100,
+            `is_completed` = 1,
+            `slides_viewed` = COALESCE(`total_slides`, 18)
+        WHERE `user_id` = {$targetUid} AND `course_order` BETWEEN 1 AND 8
     ");
 
     // 2. Clear Induction Assessment Attempts for this user

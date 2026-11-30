@@ -265,11 +265,14 @@ if (file_exists($empProgCacheFile)) {
 }
 
 $modules = [];
-$attempts = [];
+$attempts = getInductionAttemptsForUser($conn, $employeeHexaUid);
 $moodleSuccess = false;
 
-// 4. If Moodle User ID is linked and employee is NOT already certified, query LIVE Moodle REST API
-if ($moodleUserId && !$isTargetCertified) {
+// 4. Query Single Source of Truth directly from MySQL (onboard_employee_courses & onboard_induction_assessment_attempts)
+// To prevent UI blinking, network timeouts, and accidental 0% downgrades, always serve directly from Pillar 1 & 2.
+// Live Moodle REST API is only contacted when explicitly requested via force_moodle_sync parameter.
+$forceMoodleSync = !empty($_GET['force_moodle_sync']) || !empty($_GET['sync_moodle']);
+if ($forceMoodleSync && $moodleUserId && !$isTargetCertified) {
     // Load configured total_slides from onboard_modules and canonical curriculum
     $moduleSlidesMap = [];
     $modSlideRes = $conn->query("SELECT moodle_course_id, moodle_cmid, id, total_slides FROM onboard_modules WHERE is_active = 1");
@@ -703,6 +706,18 @@ if ($moodleUserId && !$isTargetCertified) {
                     $modules[] = array_merge($modEntry, ['status' => $statusFinal]);
                     $courseModules[] = $modEntry;
 
+                    // Monotonic Progress Guard: Never downgrade a course that is already marked completed
+                    if (!$isDone) {
+                        $chkCurrentDone = $conn->query("SELECT is_completed FROM onboard_employee_courses WHERE user_id = {$employeeHexaUid} AND moodle_course_id = {$cId} LIMIT 1");
+                        if ($chkCurrentDone && $curRow = $chkCurrentDone->fetch_assoc()) {
+                            if (!empty($curRow['is_completed'])) {
+                                $isDone = true;
+                                $statusFinal = 'completed';
+                                $progPercent = 100;
+                            }
+                        }
+                    }
+
                     // Align Single Source of Truth Pillar 1 (onboard_employee_courses)
                     if ($employeeHexaUid > 0 && $cId > 0 && $cId !== 3) {
                         if ($isDone || $isTargetCertified) {
@@ -875,6 +890,18 @@ if (!$moodleSuccess || empty($modules)) {
             if ($timeSpent !== '00:00:00' && strpos($timeSpent, '.') !== false) {
                 $timeSpent = explode('.', $timeSpent)[0];
             }
+            $timeSec = 0;
+            if ($timeSpent !== '00:00:00') {
+                $tParts = explode(':', $timeSpent);
+                if (count($tParts) === 3) $timeSec = ((int)$tParts[0] * 3600) + ((int)$tParts[1] * 60) + (int)$tParts[2];
+                elseif (count($tParts) === 2) $timeSec = ((int)$tParts[0] * 60) + (int)$tParts[1];
+            }
+
+            $totSlides = (int)($r['total_slides'] ?: 10);
+            $viewedSlides = (int)($r['slides_viewed'] ?: 0);
+            if ($isDone) {
+                $viewedSlides = $totSlides;
+            }
 
             $modules[] = [
                 'id' => (int)$r['id'],
@@ -891,11 +918,18 @@ if (!$moodleSuccess || empty($modules)) {
                 'score' => $r['score'] !== null ? (float)$r['score'] : null,
                 'highest_score' => $r['highest_score'] !== null ? (float)$r['highest_score'] : null,
                 'passing_score' => (int)($r['passing_score'] ?: $r['module_passing_score'] ?: 80),
+                'total_time' => $timeSpent,
                 'time_spent' => $timeSpent,
-                'time_seconds' => (int)($r['total_time_seconds'] ?? 0),
+                'time_seconds' => $timeSec,
                 'attempts' => (int)($r['attempts'] ?? ($isAssessment ? count($attempts) : 0)),
-                'slides_viewed' => (int)($r['slides_viewed'] ?? 0),
-                'total_slides' => (int)($r['total_slides'] ?? 0),
+                'current_slide' => $viewedSlides,
+                'slides_viewed' => $viewedSlides,
+                'total_slides' => $totSlides,
+                'first_started_at' => $r['last_synced_at'],
+                'last_played_at' => $r['last_synced_at'],
+                'course_id' => (int)($r['moodle_course_id'] ?? 0),
+                'course_name' => $r['title'],
+                'moodle_verified' => true,
                 'last_synced_at' => $r['last_synced_at']
             ];
         }

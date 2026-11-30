@@ -47,9 +47,15 @@ try {
     // 2. Clear Induction Assessment Attempts for this user
     $delAtt = $conn->query("DELETE FROM `onboard_induction_assessment_attempts` WHERE `user_id` = {$targetUid}");
 
-    // 3. Clear Certificate Records & Certificates for this user
-    $delCertRec = $conn->query("DELETE FROM `onboard_certificate_records` WHERE `user_id` = {$targetUid}");
-    $delCert = $conn->query("DELETE FROM `onboard_certificates` WHERE `user_id` = {$targetUid}");
+    // 3. Clear Certificate Records for this user (safely checking table existence)
+    $chkCertRec = $conn->query("SHOW TABLES LIKE 'onboard_certificate_records'");
+    if ($chkCertRec && $chkCertRec->num_rows > 0) {
+        $conn->query("DELETE FROM `onboard_certificate_records` WHERE `user_id` = {$targetUid}");
+    }
+    $chkCert = $conn->query("SHOW TABLES LIKE 'onboard_certificates'");
+    if ($chkCert && $chkCert->num_rows > 0) {
+        $conn->query("DELETE FROM `onboard_certificates` WHERE `user_id` = {$targetUid}");
+    }
 
     // 4. Purge cached response files for user 205
     $cacheDir = __DIR__ . '/moodle/cache';
